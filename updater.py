@@ -314,9 +314,21 @@ def setup_command(setup: Path, exe: Path | None = None) -> list:
             "/FORCECLOSEAPPLICATIONS", "/ALLUSERS" if all_users else "/CURRENTUSER", "/RELAUNCH=1"]
 
 
+def child_env(base=None) -> dict:
+    """The environment for starting this program again as its own, independent copy (the ROM
+    Library from the Save Manager, a background sync, the relaunch after an update).
+    PyInstaller passes markers (_PYI_*) to programs it starts; a copy of the app that inherits
+    them skips setting up its own library path and loads system libraries instead of its own,
+    which on the Steam Deck stopped the ROM Library opening (libBLT not found)."""
+    env = {k: v for k, v in (os.environ if base is None else base).items()
+           if not k.startswith("_PYI_") and k != "_MEIPASS2"}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def run_setup(setup: Path):
     flags = 0x00000008 | 0x00000200                       # DETACHED_PROCESS | NEW_PROCESS_GROUP
-    subprocess.Popen(setup_command(setup), creationflags=flags, close_fds=True)
+    subprocess.Popen(setup_command(setup), creationflags=flags, close_fds=True, env=child_env())
 
 
 def unpack_linux(archive: Path, dest: Path) -> Path:
@@ -383,6 +395,6 @@ def run_linux_update(archive: Path, dest_dir: Path | None = None) -> Path:
     script = dest_dir / "apply-update.sh"
     script.write_text(linux_script(pkg, os.getpid(), log, installed_linux_exe()), encoding="utf-8")
     script.chmod(0o755)
-    subprocess.Popen(["/bin/sh", str(script)], start_new_session=True, close_fds=True,
+    subprocess.Popen(["/bin/sh", str(script)], start_new_session=True, close_fds=True, env=child_env(),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return log
