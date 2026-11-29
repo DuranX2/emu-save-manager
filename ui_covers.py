@@ -334,6 +334,15 @@ class CoverGrid(ttk.Frame):
             c.create_text(bx, by, text=badge[0], fill="white", font=("TkDefaultFont", 11, "bold"))
         if lib.is_favourite(key):
             c.create_text(x + 14, top + 14, text="★", fill="#ffd54f", font=("TkDefaultFont", 15, "bold"))
+        stack = app.stack_badge(key) if hasattr(app, "stack_badge") else ""
+        if stack:                                 # several discs or versions behind this cover
+            sid = c.create_text(x + 8, y + self.cover_h - 8, text=stack, anchor="sw", fill="#ffffff",
+                                font=("TkDefaultFont", 8, "bold"))
+            bb = c.bbox(sid)
+            if bb:
+                r = c.create_rectangle(bb[0] - 4, bb[1] - 2, bb[2] + 4, bb[3] + 2, fill="#0b1716",
+                                       outline=apptheme.ACCENT)
+                c.tag_raise(sid, r)
         job = app.active_job(key)
         if job and job.state == "running" and job.kind in ("checkout", "add"):
             pw = int((self.tw - 8) * job.percent / 100)
@@ -461,16 +470,19 @@ class DetailsPanel(ttk.Frame):
         lbl.pack(anchor="w", fill="x")
         return lbl
 
-    def show(self, keys):
+    def show(self, keys, stack=None):
         try:
-            self._show(keys)
+            self._show(keys, stack)
         finally:
             self._tag_wheel(self.inner)              # the new labels and pictures scroll the pane too
 
-    def _show(self, keys):
+    def _show(self, keys, stack=None):
         self._clear()
         app = self.app
         keys = keys or []
+        if stack is not None:                    # one stack: its preferred version's details, then its parts
+            self.key = keys[0] if keys else None
+            return self._show_one(keys, stack)
         self.key = keys[0] if len(keys) == 1 else None
         if not keys:
             self._label("Select a game to see its details.", foreground=apptheme.DIM).pack(pady=30)
@@ -482,6 +494,10 @@ class DetailsPanel(ttk.Frame):
             self._label(L.human(size))
             self._buttons(keys)
             return
+        return self._show_one(keys, None)
+
+    def _show_one(self, keys, stack):
+        app, lib = self.app, self.app.lib
         key = keys[0]
         it = lib.get(key)
         rec = app.meta.get(key) if app.meta else {}
@@ -494,13 +510,15 @@ class DetailsPanel(ttk.Frame):
             ph.create_text(self.cover_w // 2, int(self.cover_w * 0.3), text="No cover yet" if not rec.get("media")
                            else "Loading…", fill="#c0c6d0")
             ph.pack(pady=(6, 8))
-        self._label(rec.get("title") or it.title, font=("TkDefaultFont", 13, "bold"))
-        if rec.get("title") and rec["title"] != it.title:
-            self._label(it.title, foreground=apptheme.DIM)
+        shown = it.title if not stack else L.version_label(it.title)
+        self._label(rec.get("title") or shown, font=("TkDefaultFont", 13, "bold"))
+        if rec.get("title") and rec["title"] != shown:
+            self._label(shown, foreground=apptheme.DIM)
         facts = [("System", L.system_name(it.system)), ("Released", rec.get("date") or rec.get("year")),
                  ("Genre", rec.get("genre")), ("Players", rec.get("players")),
                  ("Developer", rec.get("developer")), ("Publisher", rec.get("publisher")),
-                 ("Rating", f"{rec['rating']} / 100" if rec.get("rating") else ""), ("Size", L.human(it.size))]
+                 ("Rating", f"{rec['rating']} / 100" if rec.get("rating") else ""),
+                 ("Size", L.human(sum(lib.get(k).size for k in keys) if stack else it.size))]
         grid = ttk.Frame(self.inner)
         grid.pack(anchor="w", fill="x", pady=(6, 4))
         r = 0
@@ -521,7 +539,9 @@ class DetailsPanel(ttk.Frame):
             where = (f"{L.KINDS_VERB.get(job.kind, job.kind)} {job.percent}%" if job.state == "running"
                      else "Waiting in the transfer queue")
         self._label(where, foreground=apptheme.STATUS.get(st, apptheme.DIM))
-        self._buttons([key])
+        self._buttons(keys if stack else [key])
+        if stack:
+            self._parts(stack)
         if rec.get("desc"):
             ttk.Separator(self.inner).pack(fill="x", pady=8)
             self._label(rec["desc"])
@@ -541,6 +561,20 @@ class DetailsPanel(ttk.Frame):
         if key in app.lib.items and getattr(app, "meta", None) is not None:
             ttk.Button(row, text="Choose cover…", command=lambda: app.choose_picture(key, "cover")).pack(side="left")
             ttk.Button(row, text="Edit…", command=lambda: app.edit_info(key)).pack(side="left", padx=(6, 0))
+
+    def _parts(self, stack):
+        """The discs and versions in a stack, each with where it is."""
+        app, lib = self.app, self.app.lib
+        ttk.Separator(self.inner).pack(fill="x", pady=8)
+        self._label(stack.badge().capitalize() + " (right-click or LT for one of them)",
+                    font=("TkDefaultFont", 10, "bold"))
+        marks = {"here": "✔", "partial": "◐", "local_only": "●", "card_out": "▣", "not_here": "·"}
+        for label, discs in zip(stack.labels, stack.versions):
+            self._label(label, foreground=apptheme.TEXT)
+            for k in discs:
+                st = lib.status(k)[0]
+                name = lib.get(k).title if len(discs) > 1 else L.human(lib.get(k).size)
+                self._label(f"   {marks.get(st, '·')} {name}", foreground=apptheme.STATUS.get(st, apptheme.DIM))
 
     def _buttons(self, keys):
         app, lib = self.app, self.app.lib

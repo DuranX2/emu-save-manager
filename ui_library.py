@@ -21,6 +21,8 @@ import ui_covers as C
 APP_NAME = "ROM Library"
 SYSTEM = platform.system()
 ALL = "__all__"
+PART = "part:"                 # list rows for one disc or version inside a stack
+
 FILTERS = ("All games", "On this machine", "Not on this machine", "Checked out elsewhere", "Favourites",
            "Only on this machine", "Missing cover", "Missing information", "Hidden")
 ART_FILTERS = ("Missing cover", "Missing information")     # change as artwork is found or added
@@ -131,6 +133,10 @@ class LibraryApp(tk.Tk):
         self._indexing = False
         self.meta = None                     # game information and artwork (libmeta.MetaStore)
         self.view = self.cfg.get("view", "covers")
+        self.stacking = bool(self.cfg.get("stack", True))   # discs, regions and variants as one entry
+        self.stacks = {}           # row key (a stack's lead) -> romlibrary.Stack, for stacks of 2+
+        self.stack_of = {}         # member key -> its stack's row key
+        self._override_keys = None  # set while a submenu acts on one disc or version
         self.tile_w = 140 if self.compact else 150
         self.images = C.ImageCache(self, self.tile_w, int(self.tile_w * 1.4))
         self.cover_shapes = C.CoverShapes(L.APP_DIR / "cover_shapes.json")
@@ -306,6 +312,9 @@ class LibraryApp(tk.Tk):
         for val, text in (("covers", "Covers"), ("list", "List")):
             ttk.Radiobutton(bar, text=text, value=val, variable=self.v_view, style="Toolbutton",
                             command=lambda: self.set_view(self.v_view.get())).pack(side="left")
+        self.v_stack = tk.BooleanVar(value=self.stacking)
+        ttk.Checkbutton(bar, text="Stack discs & regions", variable=self.v_stack,
+                        command=lambda: self.set_stacking(self.v_stack.get())).pack(side="left", padx=(10, 0))
         self.count_label = ttk.Label(bar, text="", foreground=apptheme.DIM)
         self.count_label.pack(side="right")
         self.pad_hint = ttk.Label(bar, text="", foreground=apptheme.ACCENT)   # shown with a controller
@@ -334,8 +343,9 @@ class LibraryApp(tk.Tk):
         right = ttk.Frame(pane)
         self.list_frame = ttk.Frame(right)
         cols = ("fav", "title", "system", "size", "status")
-        self.tree = ttk.Treeview(self.list_frame, columns=cols, show="headings", selectmode="extended",
+        self.tree = ttk.Treeview(self.list_frame, columns=cols, show="tree headings", selectmode="extended",
                                  style="Lib.Treeview")
+        self.tree.column("#0", width=24, minwidth=24, stretch=False)    # ▸ opens a stack
         for c, text, w, anchor in (("fav", "★", 34, "center"), ("title", "Game", 360, "w"),
                                    ("system", "System", 130, "w"), ("size", "Size", 90, "e"),
                                    ("status", "Status", 260, "w")):
@@ -475,11 +485,19 @@ class LibraryApp(tk.Tk):
 
     def _select(self, keys):
         if self.view == "covers":
+            keys = list(dict.fromkeys(self.stack_of.get(k, k) for k in keys))   # a disc selects its stack
             self.grid_view.set_selection(keys)
             if keys:
                 self.grid_view.see(keys[0])
         else:
-            keys = [k for k in keys if self.tree.exists(k)]
+            rows = []
+            for k in keys:
+                lead = self.stack_of.get(k)
+                if lead and not (k == lead and self.stacks[lead].versions[0] == [k]):
+                    self.tree.item(lead, open=True)
+                    k = PART + k
+                rows.append(k)
+            keys = [k for k in rows if self.tree.exists(k)]
             self.tree.selection_set(keys)
             if keys:
                 self.tree.see(keys[0])
@@ -488,7 +506,10 @@ class LibraryApp(tk.Tk):
     # ------------------------------------------------------------------ artwork
     def display_title(self, key):
         rec = self.meta.get(key) if self.meta else {}
-        return rec.get("title") or self.lib.get(key).title
+        if rec.get("title"):
+            return rec["title"]
+        title = self.lib.get(key).title
+        return L.version_label(title) if key in self.stacks else title    # a stack: no disc number
 
     def active_job(self, key):
         return self._active_job(key)
@@ -497,7 +518,7 @@ class LibraryApp(tk.Tk):
         if self.view == "covers":
             self.draw_soon()
         if self.details.key == key:
-            self.details.show([key])
+            self.details.show(self.selected(), stack=self.selected_stack())
 
     def draw_soon(self):
         """One redraw of the covers for many pictures arriving together."""
@@ -550,13 +571,23 @@ class LibraryApp(tk.Tk):
         if title:
             m.add_command(label=title, state="disabled")
             m.add_separator()
-        for label, func in items:
-            m.add_command(label=label, command=func)
+        self._fill_menu(m, items)
         try:
             m.tk_popup(event.x_root, event.y_root)
         finally:
             m.grab_release()
         return m
+
+    def _fill_menu(self, m, items):
+        for label, func in items:
+            if isinstance(func, list):           # a submenu: [(label, function or list)]
+                sub = tk.Menu(m, tearoff=False, background=apptheme.PANEL, foreground=apptheme.TEXT,
+                              activebackground=apptheme.ACCENT_DARK, activeforeground="#ffffff",
+                              relief="flat", borderwidth=1)
+                self._fill_menu(sub, func)
+                m.add_cascade(label=label, menu=sub)
+            else:
+                m.add_command(label=label, command=func)
 
     def _games_context(self, event):
         """Right-click on a game: select it (unless it's already among the selected), then its menu."""
@@ -845,11 +876,12 @@ class LibraryApp(tk.Tk):
             self.after_cancel(self._fill_after)
         self._fill_after = self.after(250, self.fill_games)
 
-    def _row(self, key):
-        """(values, tags) for a game."""
+    def _row(self, key, part=False):
+        """(values, tags) for a game (a stack's row shows its preferred version and a badge)."""
         lib = self.lib
         it = lib.get(key)
         st, detail = lib.status(key)
+        st_ = st
         elsewhere = lib.elsewhere(key)
         tags = []
         if st == "here":
@@ -877,7 +909,14 @@ class LibraryApp(tk.Tk):
                 text = f"Waiting to {Q.KINDS[job.kind].lower()}"
             tags = ["busy"]
         fav = "★" if lib.is_favourite(key) else ""
-        return (fav, it.title, L.system_name(it.system), L.human(it.size), text), tags
+        title = it.title
+        stack = None if part else self.stacks.get(key)
+        if stack:
+            title = f"{L.version_label(it.title)}   [{stack.badge()}]"
+            others = {lib.status(m)[0] for m in stack.members if m not in stack.versions[0]}
+            if others & {"here", "partial", "local_only"} and st_ not in ("here", "partial"):
+                text += " · another version is on this machine"
+        return (fav, title, L.system_name(it.system), L.human(it.size), text), tags
 
     def _active_job(self, key):
         if not self.q:
@@ -928,23 +967,67 @@ class LibraryApp(tk.Tk):
         flt = self.v_filter.get()
         words = [w for w in self.v_search.get().lower().split() if w]
         keys = [k for k in lib.all_keys() if self._matches(k, flt, words)]
-        keys = self._sorted(keys)
-        sel = set(self.selected())
+        sel = set(self.selected_rows()) | set(self.selected())
+        self.stacks = {}
+        if self.stacking:
+            for st in L.build_stacks([lib.get(k) for k in keys]):
+                if len(st.members) > 1:
+                    self.stacks[st.lead] = st
+            stacked = {k for st in self.stacks.values() for k in st.members}
+            rows = [k for k in keys if k not in stacked] + list(self.stacks)
+        else:
+            rows = keys
+        self.stack_of = {m: lead for lead, st in self.stacks.items() for m in st.members}
+        rows = self._sorted(rows)
+        open_rows = {iid for iid in self.tree.get_children() if self.tree.item(iid, "open")}
         self.tree.delete(*self.tree.get_children())
         if self.view == "list":
-            for k in keys:
+            keep = []
+            for k in rows:
                 values, tags = self._row(k)
-                self.tree.insert("", "end", iid=k, values=values, tags=tags)
-            keep = [k for k in keys if k in sel]
+                self.tree.insert("", "end", iid=k, values=values, tags=tags, open=k in open_rows)
+                st = self.stacks.get(k)
+                if st:
+                    for m in st.members:
+                        v, t = self._row(m, part=True)
+                        self.tree.insert(k, "end", iid=PART + m, values=v, tags=t)
+                        if m in sel and m != k:
+                            keep.append(PART + m)
+                if k in sel:
+                    keep.append(k)
             if keep:
                 self.tree.selection_set(keep)
         else:
-            self.grid_view.set_shape(self.cover_shapes.for_view({lib.get(k).system for k in keys}))
-            self.grid_view.set_keys(keys)
-            self.grid_view.set_selection([k for k in keys if k in sel], notify=False)
+            self.grid_view.set_shape(self.cover_shapes.for_view({lib.get(k).system for k in rows}))
+            self.grid_view.set_keys(rows)
+            self.grid_view.set_selection([k for k in rows if k in sel], notify=False)
         total = sum(lib.get(k).size for k in keys)
-        self.count_label.config(text=f"{len(keys)} games · {L.human(total)}")
+        extra = f" ({len(keys)} files)" if len(rows) != len(keys) else ""
+        self.count_label.config(text=f"{len(rows)} games{extra} · {L.human(total)}")
         self._update_selection()
+
+    def set_stacking(self, on):
+        self.stacking = bool(on)
+        self.v_stack.set(self.stacking)
+        if self.cfg.get("stack", True) != self.stacking:
+            self.cfg["stack"] = self.stacking
+            try:
+                L.save_config(self.cfg)
+            except OSError:
+                pass
+        self.fill_games()
+
+    def stack_badge(self, key) -> str:
+        st = self.stacks.get(key)
+        return st.badge() if st else ""
+
+    def with_keys(self, keys, func):
+        """Run a game action on `keys` instead of the selection (a disc or version from a stack)."""
+        self._override_keys = list(keys)
+        try:
+            return func()
+        finally:
+            self._override_keys = None
 
     def _sorted(self, keys):
         lib = self.lib
@@ -975,22 +1058,53 @@ class LibraryApp(tk.Tk):
         if self.view == "covers":
             self.grid_view.draw()
             if self.details.key and (keys is None or self.details.key in keys):
-                self.details.show([self.details.key])
+                self.details.show(self.selected(), stack=self.selected_stack())
             return
-        for k in (keys if keys is not None else self.tree.get_children()):
+        todo = list(keys) if keys is not None else list(self.tree.get_children())
+        todo += [self.stack_of[k] for k in list(todo) if k in self.stack_of]
+        for k in dict.fromkeys(todo):
             if self.tree.exists(k) and self.lib.get(k):
                 values, tags = self._row(k)
                 self.tree.item(k, values=values, tags=tags)
+            if self.tree.exists(PART + k) and self.lib.get(k):
+                values, tags = self._row(k, part=True)
+                self.tree.item(PART + k, values=values, tags=tags)
+
+    def selected_rows(self):
+        """What's selected in the view: game keys, stack rows (their lead) and parts of stacks."""
+        rows = self.grid_view.sel if self.view == "covers" else self.tree.selection()
+        return [r[len(PART):] if r.startswith(PART) else r for r in rows]
 
     def selected(self):
-        keys = self.grid_view.sel if self.view == "covers" else self.tree.selection()
-        return [k for k in keys if self.lib and self.lib.get(k)]
+        """The games the selection stands for: a stack means its preferred version (all its discs);
+        a part of a stack means just that disc or version."""
+        if self._override_keys is not None:
+            return [k for k in self._override_keys if self.lib and self.lib.get(k)]
+        raw = self.grid_view.sel if self.view == "covers" else self.tree.selection()
+        out = []
+        for r in raw:
+            if r.startswith(PART):
+                out.append(r[len(PART):])
+            elif r in self.stacks:
+                out.extend(self.stacks[r].versions[0])
+            else:
+                out.append(r)
+        seen = set()
+        return [k for k in out if self.lib and self.lib.get(k) and not (k in seen or seen.add(k))]
+
+    def selected_stack(self):
+        """The stack when exactly one stack row is selected, else None."""
+        if self._override_keys is not None:
+            return None
+        raw = self.grid_view.sel if self.view == "covers" else self.tree.selection()
+        return self.stacks.get(raw[0]) if len(raw) == 1 and raw[0] in self.stacks else None
 
     def _update_selection(self):
         keys = self.selected()
         lib = self.lib
+        stack = self.selected_stack()
         if lib:
-            self.details.show(keys)
+            self.details.show(keys, stack=stack)
         if not keys:
             self.sel_label.config(text="Select games (Ctrl or Shift for several)")
             for b in (self.btn_out, self.btn_in, self.btn_add, self.btn_fav, self.btn_info):
@@ -1003,7 +1117,7 @@ class LibraryApp(tk.Tk):
         self.btn_in.state(["!disabled"] if any(s in ("here", "partial") for s in sts) else ["disabled"])
         self.btn_add.state(["!disabled"] if any(s == "local_only" for s in sts) else ["disabled"])
         self.btn_fav.state(["!disabled"] if any(k in lib.items for k in keys) else ["disabled"])
-        self.btn_info.state(["!disabled"] if len(keys) == 1 else ["disabled"])
+        self.btn_info.state(["!disabled"] if len(keys) == 1 or stack else ["disabled"])
 
     # ------------------------------------------------------------------ actions
     def check_out(self):
@@ -1101,7 +1215,12 @@ class LibraryApp(tk.Tk):
     def toggle_hidden(self):
         """Hide the selected games everywhere (every machine), or show them again."""
         lib = self.lib
-        keys = [k for k in self.selected() if k in lib.items]
+        keys = self.selected()
+        if self._override_keys is None:          # hiding a stack hides every disc and version
+            for r in self.selected_rows():
+                if r in self.stacks:
+                    keys += self.stacks[r].members
+        keys = [k for k in dict.fromkeys(keys) if k in lib.items]
         if not keys:
             return
         on = not all(lib.is_hidden(k) for k in keys)
@@ -1112,7 +1231,7 @@ class LibraryApp(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     def edit_info(self, key=None):
-        keys = [key] if key else self.selected()
+        keys = [key] if key else self.selected()[:1]
         if len(keys) == 1 and keys[0] in self.lib.items and self.meta is not None:
             C.EditInfoDialog(self, keys[0])
 
@@ -1138,7 +1257,7 @@ class LibraryApp(tk.Tk):
 
     def show_details(self):
         keys = self.selected()
-        if len(keys) != 1:
+        if not keys or (len(keys) != 1 and not self.selected_stack()):
             return
         DetailsDialog(self, keys[0])
 

@@ -413,6 +413,12 @@ its `--rom-library` launch option or its name).
   and PS3 on another drive. The Library reads it as well as the ROM folder, those games count as on this
   machine, and checkouts, check-ins and Add to library use that folder. If the drive isn't connected,
   the system shows as not connected and checkouts say so.
+- **Stacks** (View → "Stack discs & regions", on by default): a game's discs, regions and variants
+  (revisions, betas, demos, copies in another format) show as one entry with a badge such as
+  "3 discs · 2 versions". The stack stands for its preferred version (USA, then Europe, then Japan;
+  the release before variants, the newest revision first), all its discs; **Discs ▸** and
+  **Versions ▸** in the game's menu act on one of them, and ▸ in the list view opens them. Display
+  only: no file is renamed or moved. Hiding a stack hides every part.
 - **Edit information…** (game menu, or **Edit…** in the details panel): title, release, genre,
   players, developer, publisher and description, saved to the library for every machine. Look-ups
   and matches never replace what you edit; empty a field to remove it. The game's file isn't renamed.
