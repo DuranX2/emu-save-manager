@@ -3,6 +3,8 @@ applog.py - a log file for the apps, and a watchdog that records what was going 
 stops responding.
 
   setup(folder, name)        logging to <folder>/logs/<name>.log (1 MB, 3 old copies kept)
+  catch_crashes(name)        write any error that would end the program (or a Tk callback, or a
+                             thread) to the log, and hard crashes (segfaults) to <name>-crash.log
   Watchdog(root).start()     if the Tk window hasn't handled events for FREEZE_SECONDS, write
                              every thread's stack to the log once (and how long it lasted when it
                              recovers), so a freeze can be found from the log afterwards
@@ -12,6 +14,8 @@ Never logs credentials: callers log what happened, not command lines with passwo
 
 import faulthandler
 import logging
+import sys
+import traceback
 import logging.handlers
 import threading
 import time
@@ -43,6 +47,50 @@ def setup(folder, name) -> Path:
 
 def log_path():
     return _file
+
+
+_crash_file = None
+
+
+def catch_crashes(root=None):
+    """From here on, an error that would end the program, one in a Tk callback (pass the Tk root,
+    or call again with it once it exists) or one in a thread is written to the log with its
+    traceback; a hard crash (segfault, abort) writes every thread's stack to <log>-crash.log."""
+    global _crash_file
+
+    def excepthook(kind, value, tb):
+        log.error("Uncaught error:\n%s", "".join(traceback.format_exception(kind, value, tb)).rstrip())
+        flush()
+        sys.__excepthook__(kind, value, tb)
+    sys.excepthook = excepthook
+
+    def thread_hook(args):
+        if args.exc_type is SystemExit:
+            return
+        log.error("Uncaught error in thread %s:\n%s", getattr(args.thread, "name", "?"),
+                  "".join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback)).rstrip())
+        flush()
+    threading.excepthook = thread_hook
+    if _file is not None and _crash_file is None:
+        try:
+            _crash_file = open(_file.with_name(_file.stem + "-crash.log"), "a", encoding="utf-8")
+            faulthandler.enable(file=_crash_file, all_threads=True)
+        except OSError:
+            _crash_file = None
+    if root is not None:
+        def tk_hook(kind, value, tb):
+            log.error("Error in the window:\n%s", "".join(traceback.format_exception(kind, value, tb)).rstrip())
+            flush()
+            traceback.print_exception(kind, value, tb)
+        root.report_callback_exception = tk_hook
+
+
+def flush():
+    for h in log.handlers:
+        try:
+            h.flush()
+        except Exception:  # noqa
+            pass
 
 
 class Watchdog:

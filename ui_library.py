@@ -110,6 +110,7 @@ class LibraryApp(tk.Tk):
         applog.setup(L.APP_DIR, "library")
         import updater
         applog.log.info("ROM Library %s starting on %s", updater.current_version() or "(dev)", SYSTEM)
+        applog.catch_crashes(self)                  # errors in the window go to the log too
         self.watchdog = applog.Watchdog(self).start()
         self._draw_pending = None
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
@@ -544,6 +545,16 @@ class LibraryApp(tk.Tk):
 
     def can_match(self):
         return M.ScreenScraperSource(M.load_ss_creds()).available
+
+    def open_updates(self):
+        """Check for and install updates from here too (one install updates both apps)."""
+        if getattr(self, "updates", None) is None:
+            import ui_update
+            self.updates = ui_update.UpdateController(self, lambda: L.save_config(self.cfg), first_check=False)
+        self.updates.open_dialog()
+
+    def quit_for_update(self):
+        self.destroy()
 
     def open_log(self):
         """The folder with the log file (what the Library did, and any freeze it noticed)."""
@@ -1726,7 +1737,15 @@ class SettingsDialog(tk.Toplevel):
 
 
 def main():
-    app = LibraryApp()
+    import applog
+    applog.setup(L.APP_DIR, "library")              # before anything else, so a start-up error is logged
+    applog.catch_crashes()
+    try:
+        app = LibraryApp()
+    except Exception:
+        applog.log.exception("The ROM Library couldn't start")
+        applog.flush()
+        raise
     if "--bios" in sys.argv:                 # opened from the Save Manager's BIOS button
         app.after(300, app.open_bios)
     app.mainloop()

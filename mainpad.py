@@ -296,7 +296,8 @@ class MainPad(PadBase):
                  ("PSP Save Manager…", a.open_psp_saves),
                  ("RetroArch Save Manager…", a.open_ra_saves),
                  ("ROM Library…", getattr(a, "open_library", None)),
-                 ("BIOS Vault…", a.open_bios_vault)]
+                 ("BIOS Vault…", a.open_bios_vault),
+                 ("Check for updates…", getattr(a, "open_updates", None))]
         return [(t, f) for t, f in items if f is not None]
 
     def sync_now(self):

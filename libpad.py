@@ -350,8 +350,10 @@ def library_items(app):
     import ui_library as U
     a = app
     items = [("Refresh", a.refresh), ("Check-up…", a.open_checkup), ("BIOS…", a.open_bios),
-             ("Artwork…", a.open_artwork), ("Settings…", a.open_settings), ("Open log folder", a.open_log),
+             ("Artwork…", a.open_artwork), ("Settings…", a.open_settings),
+             ("Check for updates…", getattr(a, "open_updates", None)), ("Open log folder", a.open_log),
              ("List view" if a.view == "covers" else "Covers view", "view")]
+    items = [(t, f) for t, f in items if f is not None]
     if a.v_search.get():
         items.append(("Clear the search", lambda: a.v_search.set("")))
     for f in U.FILTERS:
