@@ -405,10 +405,47 @@ def launch_library(*args):
         cmd = [sys.executable, "--rom-library", *args]
     else:
         cmd = [sys.executable, str(Path(__file__).resolve()), "--rom-library", *args]
+    out = None
     try:
-        return subprocess.Popen(cmd, close_fds=True)
+        logs = Path.home() / ".emu_rom_library" / "logs"     # the Library's own log folder
+        logs.mkdir(parents=True, exist_ok=True)
+        out = open(logs / LIBRARY_OUTPUT, "a", encoding="utf-8", errors="replace")
+        out.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} started from the Save Manager: "
+                  f"{' '.join(cmd[1:])}\n")
+        out.flush()
+    except OSError:
+        out = None
+    try:
+        # anything the Library prints (an error before its log is ready, too) is kept in that file
+        return subprocess.Popen(cmd, close_fds=True, stdout=out or subprocess.DEVNULL,
+                                stderr=subprocess.STDOUT if out else subprocess.DEVNULL)
     except OSError:
         return None
+    finally:
+        if out:
+            out.close()
+
+
+LIBRARY_OUTPUT = "library-output.log"
+
+
+def library_crash_report(lines=25) -> str:
+    """The end of what the Library printed and logged: for when it closes straight away."""
+    logs = Path.home() / ".emu_rom_library" / "logs"
+    parts = []
+    for name in (LIBRARY_OUTPUT, "library.log", "library-crash.log"):
+        try:
+            text = (logs / name).read_text(encoding="utf-8", errors="replace").rstrip().splitlines()
+        except OSError:
+            continue
+        if name == LIBRARY_OUTPUT:                    # only this start's part
+            for i in range(len(text) - 1, -1, -1):
+                if text[i].startswith("--- "):
+                    text = text[i + 1:]
+                    break
+        if text:
+            parts.append(f"{name}:\n" + "\n".join(text[-lines:]))
+    return "\n\n".join(parts)
 
 
 def open_folder(path):
@@ -630,6 +667,11 @@ class App(tk.Tk):
 
     def __init__(self):
         super().__init__()
+        try:
+            import applog
+            applog.catch_crashes(self)              # errors in the window go to the log
+        except Exception:  # noqa
+            pass
         self.title(APP_NAME)
         self.geometry("1120x700")
         self.minsize(920, 580)
@@ -1183,26 +1225,64 @@ class App(tk.Tk):
             self.set_status("Opening the BIOS Vault in the ROM Library…")
             self._hand_over(proc)
 
+    QUICK_EXIT_SECONDS = 8
+
     def _hand_over(self, proc):
         """Game Mode shows only one of this app's windows and won't switch to the Library's, so the
-        Library stayed hidden behind this window. Step aside while it's open and come back after."""
-        if not in_game_mode():
-            return
-        self.withdraw()
-        started = __import__("time").monotonic()
+        Library stayed hidden behind this window: step aside while it's open and come back after.
+        Everywhere: if the Library closes straight away with an error, say so and show why."""
+        game_mode = in_game_mode()
+        if game_mode:
+            self.withdraw()
+        started = time.monotonic()
 
         def check():
-            if proc.poll() is None:
-                self.after(500, check)
+            try:
+                if not self.winfo_exists():
+                    return
+            except tk.TclError:                      # this window has closed meanwhile
                 return
-            self.deiconify()
-            self.lift()
-            self.focus_force()
-            if __import__("time").monotonic() - started < 3:
-                self.set_status("The ROM Library closed straight away: see ~/.emu_rom_library/logs/library.log")
+            code = proc.poll()
+            if code is None:
+                if game_mode or time.monotonic() - started < self.QUICK_EXIT_SECONDS:
+                    self.after(500, check)
+                return
+            if game_mode:
+                self.deiconify()
+                self.lift()
+                self.focus_force()
+            quick = time.monotonic() - started < self.QUICK_EXIT_SECONDS
+            if quick and code != 0:
+                self.set_status("The ROM Library closed straight away with an error.")
+                self.show_library_crash()
             else:
                 self.set_status("Ready.")
         self.after(500, check)
+
+    def show_library_crash(self):
+        """What went wrong when the ROM Library closed straight away (from its output and logs)."""
+        report = library_crash_report() or "Nothing was written to the logs."
+        d = tk.Toplevel(self)
+        d.title("The ROM Library closed")
+        d.transient(self)
+        f = ttk.Frame(d, padding=12)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, wraplength=640, justify="left",
+                  text="The ROM Library closed straight away. This is what it reported; the full "
+                       "logs are in ~/.emu_rom_library/logs. Updates… (here, bottom right) can install "
+                       "a fixed version.").pack(anchor="w")
+        t = tk.Text(f, width=96, height=18, wrap="none", font="TkFixedFont")
+        t.insert("1.0", report)
+        t.configure(state="disabled")
+        t.pack(fill="both", expand=True, pady=8)
+        b = ttk.Frame(f)
+        b.pack(fill="x")
+        ttk.Button(b, text="Close", command=d.destroy).pack(side="right")
+        ttk.Button(b, text="Updates…", command=self.open_updates).pack(side="right", padx=6)
+        ttk.Button(b, text="Open log folder",
+                   command=lambda: open_folder(Path.home() / ".emu_rom_library" / "logs")).pack(side="right")
+        self.crash_dialog = d
+        return d
 
     def open_cloud(self):
         from ui_cloud import CloudSyncDialog
@@ -1322,4 +1402,10 @@ if __name__ == "__main__":
         for e in biosvault.scan_any(folder[0]):
             print(f"{e[0]:<38} {e[1]:<11} {e[2]:<52} {e[3]}")
         sys.exit(0)
+    try:
+        import applog
+        applog.setup(Path.home() / ".emu_save_manager", "save_manager")
+        applog.catch_crashes()
+    except Exception:  # noqa - logging must never stop the app
+        pass
     App().mainloop()
