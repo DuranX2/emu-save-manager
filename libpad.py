@@ -251,8 +251,39 @@ def game_title(app, keys):
     return f"{len(keys)} games"
 
 
-def game_items(app, keys):
-    """[(label, function)] for the selected games."""
+def stack_items(app, stack):
+    """Submenus for one stack: Discs ▸ (each disc) and Versions ▸ (each version, all its discs),
+    each opening the usual actions for just that part."""
+    lib = app.lib
+
+    def actions(keys):
+        return [(label, (lambda f=f, ks=keys: app.with_keys(ks, f)))
+                for label, f in game_items(app, keys, parts=False)]
+    items = []
+    if stack.discs > 1:
+        discs = []
+        for label, ks in zip(stack.labels, stack.versions):
+            for k in ks:
+                n = L_disc(lib.get(k).title)
+                name = f"Disc {n}" if n else lib.get(k).title
+                if len(stack.versions) > 1:
+                    name += f" · {label}"
+                discs.append((name, actions([k])))
+        items.append(("Discs", discs))
+    if len(stack.versions) > 1:
+        items.append(("Versions", [(label + (f" ({len(ks)} discs)" if len(ks) > 1 else ""), actions(ks))
+                                   for label, ks in zip(stack.labels, stack.versions)]))
+    return items
+
+
+def L_disc(title):
+    import romlibrary as L
+    return L.disc_of(title)
+
+
+def game_items(app, keys, parts=True):
+    """[(label, function or submenu list)] for the selected games (parts: a stack's Discs ▸ /
+    Versions ▸ submenus)."""
     a, lib = app, app.lib
     sts = {lib.status(k)[0] for k in keys}
     items = []
@@ -279,6 +310,15 @@ def game_items(app, keys):
             items.append(("Edit information…", lambda: a.edit_info(key)))
             items.append(("Use my own cover picture…", lambda: a.choose_picture(key, "cover")))
             items.append(("Use my own screenshot…", lambda: a.choose_picture(key, "screenshot")))
+    stack = a.selected_stack() if parts and hasattr(a, "selected_stack") else None
+    if stack is not None and set(keys) == set(stack.versions[0]):
+        items[:0] = stack_items(a, stack)           # Discs ▸ / Versions ▸ first
+        if len(keys) > 1:                           # the preferred version's discs: still one game
+            key = keys[0]
+            items.append(("Details…", a.show_details))
+            if key in lib.items and getattr(a, "meta", None) is not None:
+                items.append(("Edit information…", lambda: a.edit_info(key)))
+                items.append(("Use my own cover picture…", lambda: a.choose_picture(key, "cover")))
     return items
 
 

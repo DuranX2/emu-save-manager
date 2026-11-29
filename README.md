@@ -409,6 +409,12 @@ its `--rom-library` launch option or its name).
 - **Space used by artwork:** Artwork… shows what the pictures, information and thumbnails take
   on this machine, and the library's shared copy on the share (**Open folder** opens this
   machine's copy).
+- **Stacks** (View → "Stack discs & regions", on by default): a game's discs, regions and variants
+  (revisions, betas, demos, copies in another format) show as one entry with a badge such as
+  "3 discs · 2 versions". The stack stands for its preferred version (USA, then Europe, then Japan;
+  the release before variants, the newest revision first), all its discs; **Discs ▸** and
+  **Versions ▸** in the game's menu act on one of them, and ▸ in the list view opens them. Display
+  only: no file is renamed or moved. Hiding a stack hides every part.
 - **Edit information…** (game menu, or **Edit…** in the details panel): title, release, genre,
   players, developer, publisher and description, saved to the library for every machine. Look-ups
   and matches never replace what you edit; empty a field to remove it. The game's file isn't renamed.

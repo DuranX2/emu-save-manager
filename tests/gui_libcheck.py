@@ -92,7 +92,7 @@ d.tree.selection_set(d.tree.get_children("duplicate")[0]); pump(app, 0.2)
 app.v_search.set("castle"); pump(app, 0.4)
 d.show_in_library(); pump(app, 0.6)
 assert app.v_search.get() == "" and app.system_sel == "ps2", (app.v_search.get(), app.system_sel)
-assert set(app.tree.selection()) == {"ps2/Space Game (USA).iso", "ps2/Space Game (USA).chd"}, app.tree.selection()
+assert set(app.selected()) == {"ps2/Space Game (USA).iso", "ps2/Space Game (USA).chd"}, app.selected()   # stacked since #43
 print("4. Show in library:", app.tree.selection())
 
 # 5. Save report

@@ -142,6 +142,8 @@ class PadBase:
             dialog_action(self.app, top, action)
             return
         if self.menu is not None:
+            while getattr(self.menu, "next", None) is not None:   # a submenu took the menu's place
+                self.menu = self.menu.next
             self.menu.act(action)
             return
         getattr(self, "_" + action, lambda: None)()
@@ -494,8 +496,8 @@ class ActionMenu(tk.Frame):
                              font=("TkDefaultFont", 12), exportselection=False, relief="flat",
                              highlightthickness=0, background=bg, foreground=fg,
                              selectbackground=sel, selectforeground="#fff")
-        for t, _f in items:
-            self.lb.insert("end", t)
+        for t, f in items:
+            self.lb.insert("end", t + ("  ▸" if isinstance(f, list) else ""))
         self.lb.pack(fill="both", expand=True, pady=(6, 6))
         self.lb.selection_set(0)
         self.lb.bind("<Double-1>", lambda e: self.act("ok"))
@@ -519,7 +521,14 @@ class ActionMenu(tk.Frame):
             self.lb.selection_set(i)
             self.lb.see(i)
         elif action == "ok":
-            _t, func = self.items[self.index()]
+            title, func = self.items[self.index()]
+            if isinstance(func, list):                # a submenu: open it in this one's place
+                cb, self.on_close = self.on_close, None
+                master = self.master
+                if self.winfo_exists():
+                    self.destroy()
+                self.next = ActionMenu(master, func, on_close=cb, title=title)   # the controller follows it
+                return
             self.close()
             func()
         elif action in ("back", "menu", "context"):

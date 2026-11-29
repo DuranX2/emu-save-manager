@@ -141,6 +141,144 @@ def clean_title(name: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Stacks: discs, regions and variants of one game shown as one entry (display only)
+# ---------------------------------------------------------------------------
+_TAG = re.compile(r"\s*[\(\[]([^\)\]]*)[\)\]]")
+_DISC = re.compile(r"^(?:disc|disk|cd|dvd|side)\s*([0-9]+|[a-z])(?:\s*of\s*\d+)?$", re.I)
+_REGIONS = (
+    (0, ("usa", "us", "america", "world", "u", "ntsc-u", "ntsc")),
+    (1, ("europe", "eu", "e", "pal", "uk", "united kingdom", "germany", "france", "spain", "italy",
+         "australia", "netherlands", "sweden", "scandinavia", "nordic", "portugal", "greece")),
+    (2, ("japan", "jp", "j", "jpn", "ntsc-j")),
+)
+_VARIANT = re.compile(r"^(?:beta|proto|prototype|demo|sample|kiosk|preview|alpha|debug|promo|trial|"
+                      r"pirate|hack|unl|aftermarket|homebrew|b\d*|h\d*|t[+-].*|beta \d+|proto \d+|demo \d+)$",
+                      re.I)
+_REV = re.compile(r"^(?:rev(?:ision)?\s*([0-9a-z.]+)|v\s*([0-9][0-9a-z.]*))$", re.I)
+
+
+def title_tags(title: str):
+    """('Final Fantasy VII', ['USA', 'Disc 1']) from 'Final Fantasy VII (USA) (Disc 1)'."""
+    tags = [t.strip() for t in _TAG.findall(title)]
+    base = _TAG.sub("", title).strip()
+    return base, tags
+
+
+def stack_key(system: str, title: str) -> str:
+    """Titles that differ only in disc, region, language, revision or variant tags share a key."""
+    base, _tags = title_tags(title)
+    base = re.sub(r"[^0-9a-z]+", " ", base.lower()).strip()
+    if base.endswith(" the"):                         # 'Legend of Zelda, The' = 'The Legend of Zelda'
+        base = "the " + base[:-4]
+    return f"{system}/{base}" if base else ""
+
+
+def disc_of(title: str):
+    """The disc number in a title (1 for 'Disc 1', 2 for 'Side B'), or None."""
+    for t in title_tags(title)[1]:
+        m = _DISC.match(t)
+        if m:
+            v = m.group(1)
+            return int(v) if v.isdigit() else ord(v.lower()) - 96
+    return None
+
+
+def version_label(title: str) -> str:
+    """The title without its disc tag: one version of the game."""
+    return re.sub(r"\s+", " ", _TAG.sub(lambda m: "" if _DISC.match(m.group(1).strip()) else m.group(0),
+                                        title)).strip()
+
+
+def region_rank(title: str) -> int:
+    """0 USA (and World), 1 Europe, 2 Japan, 3 anything else: the preferred order."""
+    best = 3
+    for t in title_tags(title)[1]:
+        for part in re.split(r"\s*,\s*", t.lower()):
+            for rank, names in _REGIONS:
+                if part in names:
+                    best = min(best, rank)
+    return best
+
+
+def variant_rank(title: str) -> tuple:
+    """(0 release / 1 variant, newest revision first) for ordering versions of one region."""
+    variant, rev = 0, 0.0
+    for t in title_tags(title)[1]:
+        tl = t.lower()
+        if _VARIANT.match(tl) or tl.startswith(("beta", "proto", "demo", "sample")):
+            variant = 1
+        m = _REV.match(tl)
+        if m:
+            num = (m.group(1) or m.group(2) or "0")
+            try:
+                rev = float(re.sub(r"[^0-9.]", "", num) or 0) if num[0].isdigit() else float(ord(num[0]) - 96)
+            except ValueError:
+                rev = 0.0
+    return variant, -rev
+
+
+class Stack:
+    """Several games shown as one: versions (preferred first), each a list of disc keys in order."""
+    __slots__ = ("key", "versions", "labels")
+
+    def __init__(self, key, versions, labels):
+        self.key = key            # the stack key (system/base title)
+        self.versions = versions  # [[key, ...] per version]
+        self.labels = labels      # version label per version
+
+    @property
+    def lead(self):
+        return self.versions[0][0]
+
+    @property
+    def members(self):
+        return [k for v in self.versions for k in v]
+
+    @property
+    def discs(self) -> int:
+        return max(len(v) for v in self.versions)
+
+    def badge(self) -> str:
+        parts = []
+        if self.discs > 1:
+            parts.append(f"{self.discs} discs")
+        if len(self.versions) > 1:
+            parts.append(f"{len(self.versions)} versions")
+        return " · ".join(parts)
+
+
+def build_stacks(items) -> list:
+    """Group games (Items) into Stacks; a game on its own is a Stack of one. Order follows `items`
+    by each stack's first member."""
+    groups, order = {}, []
+    for it in items:
+        k = stack_key(it.system, it.title) or it.key
+        if k not in groups:
+            groups[k] = {}
+            order.append(k)
+        groups[k].setdefault(version_label(it.title), []).append(it)
+    out = []
+    for k in order:
+        versions = {}
+        for lb, its in groups[k].items():
+            discs = [disc_of(it.title) for it in its]
+            if len(its) == 1 or (None not in discs and len(set(discs)) == len(discs)):
+                versions[lb] = its
+                continue
+            by_ext = {}                            # the same version twice: copies in other formats
+            for it in its:
+                ext = os.path.splitext(it.path if hasattr(it, "path") else it.key)[1].lstrip(".").upper()
+                by_ext.setdefault(ext or "folder", []).append(it)
+            for ext, group in by_ext.items():
+                versions[f"{lb} · {ext}" if len(by_ext) > 1 else lb] = group
+        labels = sorted(versions, key=lambda lb: (region_rank(lb), variant_rank(lb), lb.lower()))
+        vs = [[it.key for it in sorted(versions[lb], key=lambda it: (disc_of(it.title) or 0, it.title.lower()))]
+              for lb in labels]
+        out.append(Stack(k, vs, labels))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Grouping a listing into games
 # ---------------------------------------------------------------------------
 def rekey(key: str) -> str:
