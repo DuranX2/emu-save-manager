@@ -322,7 +322,11 @@ class TransferQueue:
         item = lib.items.get(job.key)
         if not item:
             raise RuntimeError("This game is no longer in the library (refresh the library).")
-        dst = self._local_root() / lib.local_dir_for(item.system)
+        dst = lib.system_path(item.system) if item.system in lib.system_folders else \
+            self._local_root() / lib.local_dir_for(item.system)
+        if item.system in lib.system_folders and not dst.is_dir():
+            raise RuntimeError(f"{L.system_name(item.system)} games go to {dst}, which isn't there. "
+                               f"Connect that drive, then try again.")
         if item.system in lib.offline or (dst.is_symlink() and not dst.exists()):
             target = lib.offline.get(item.system, ("", os.readlink(dst) if dst.is_symlink() else ""))[1]
             raise RuntimeError(f"{L.system_name(item.system)}'s folder ({dst.name}) is a link to {target}, "
@@ -355,11 +359,14 @@ class TransferQueue:
                 bad.append(rel)
         if bad:
             raise RuntimeError(f"{len(bad)} file(s) did not arrive complete: {bad[0]}")
+        custom = item.system in lib.system_folders
         with lib.lock:
-            lib.local_sysdirs.setdefault(item.system, dst.name)
-            lib.local[job.key] = L.Item(dst.name, item.path, item.title,
+            lib.local_sysdirs.setdefault(item.system, item.system if custom else dst.name)
+            lib.local[job.key] = L.Item(item.system if custom else dst.name, item.path, item.title,
                                         {rel: (s, time.time()) for rel, (s, _) in item.files.items()},
                                         item.is_dir)
+            if custom:
+                lib.local_roots[job.key] = dst
         lib.record(job.key, True)
 
     def _do_checkin(self, job):
@@ -392,7 +399,7 @@ class TransferQueue:
         self._do_checkin(job)
 
     def _delete_local(self, loc):
-        root = self._local_root() / loc.sysdir
+        root = self.lib.item_dir(loc) if loc.key in self.lib.local_roots else self._local_root() / loc.sysdir
         for rel in loc.files:
             p = root / rel
             try:
@@ -416,7 +423,8 @@ class TransferQueue:
             raise RuntimeError("This game is no longer on this machine.")
         libdir = lib.lib_dir_for(loc.system)
         dst = L.join(lib.location, libdir)
-        self._copy(job, str(self._local_root() / loc.sysdir), dst, list(loc.files))
+        src = lib.item_dir(loc) if loc.key in lib.local_roots else self._local_root() / loc.sysdir
+        self._copy(job, str(src), dst, list(loc.files))
         sizes = self._remote_sizes(dst, list(loc.files))
         bad = [rel for rel, (s, _) in loc.files.items() if sizes.get(rel) != s]
         if bad:

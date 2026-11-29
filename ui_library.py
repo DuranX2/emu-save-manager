@@ -722,7 +722,8 @@ class LibraryApp(tk.Tk):
             return
         runner = cloudsync.RcloneRunner(exe, L.rclone_conf(), lambda m: None)
         local = self.cfg.get("local_roms") or L.default_local_roms()
-        self.lib = L.Library(runner, loc, local, label=self.cfg.get("machine_label") or "")
+        self.lib = L.Library(runner, loc, local, label=self.cfg.get("machine_label") or "",
+                             system_folders=self.cfg.get("system_folders") or {})
         self.meta = M.MetaStore(self.lib)
         self.meta.load_local_copy()
         self.images.forget()
@@ -1010,14 +1011,15 @@ class LibraryApp(tk.Tk):
         keys = [k for k in self.selected() if lib.status(k)[0] in ("not_here", "partial") and k in lib.items]
         if not keys:
             return
-        if not lib.local_roms:
+        if not lib.local_roms and any(lib.items[k].system not in lib.system_folders for k in keys):
             messagebox.showinfo(APP_NAME, "Set this machine's ROM folder in Settings first.", parent=self)
             return
         out = sorted({lib.items[k].system for k in keys if lib.items[k].system in lib.offline})
         if out:
             cards = "\n".join(f"  {L.system_name(x)}: {lib.offline[x][0]} → {lib.offline[x][1]}" for x in out)
-            messagebox.showwarning(APP_NAME, "These systems' folders are links to an SD card that isn't inserted:"
-                                   f"\n\n{cards}\n\nInsert the card, then check the games out.", parent=self)
+            messagebox.showwarning(APP_NAME, "These systems' folders aren't there right now (an SD card or drive "
+                                   f"that isn't connected):\n\n{cards}\n\nConnect it, then check the games out.",
+                                   parent=self)
             return
         need = sum(lib.items[k].size - (lib.local[k].size if k in lib.local else 0) for k in keys)
         # each system's games go to the drive its folder is on (a linked folder can be on an SD card)
@@ -1196,12 +1198,12 @@ class LibraryApp(tk.Tk):
         if space and len(drives) > 1:           # system folders linked to SD cards
             self.space_bar["value"] = 100 * space[1] / space[0] if space[0] else 0
             parts = " · ".join(f"{L.human(free)} free ({label})" for label, _t, _u, free, _s in drives)
-            out = f" · card out: {', '.join(L.system_name(x) for x in sorted(lib.offline))}" if lib.offline else ""
+            out = f" · not connected: {', '.join(L.system_name(x) for x in sorted(lib.offline))}" if lib.offline else ""
             self.space_label.config(text=f"{lib.label}: {parts} · {n} game(s) checked out ({L.human(size)}){out}")
         elif space:
             total, used, free = space
             self.space_bar["value"] = 100 * used / total if total else 0
-            out = f" · card out: {', '.join(L.system_name(x) for x in sorted(lib.offline))}" if lib.offline else ""
+            out = f" · not connected: {', '.join(L.system_name(x) for x in sorted(lib.offline))}" if lib.offline else ""
             self.space_label.config(text=f"{lib.label}: {L.human(free)} free of {L.human(total)} · "
                                          f"{n} game(s) checked out ({L.human(size)}){out}")
         else:
@@ -1322,7 +1324,7 @@ class DetailsDialog(tk.Toplevel):
         if lib_item:
             lines.append(("In the library", L.join(lib.location, lib_item.sysdir, lib_item.path)))
         if loc_item:
-            lines.append(("On this machine", str(Path(lib.local_roms) / loc_item.sysdir / loc_item.path)))
+            lines.append(("On this machine", str(lib.item_dir(loc_item) / loc_item.path)))
         other = lib.elsewhere(key)
         if other:
             lines.append(("Also checked out on", ", ".join(other)))
@@ -1418,6 +1420,7 @@ class SettingsDialog(tk.Toplevel):
         ttk.Label(f, text="rclone does the copying (the same one the Emulator Save Manager uses).",
                   foreground=apptheme.DIM).grid(row=r, column=1, columnspan=2, sticky="w"); r += 1
         self.v_bios = tk.BooleanVar(value=bool(cfg.get("bios_on_checkout", True)))
+        r = self._system_folders_section(f, r, cfg)
         ttk.Checkbutton(f, text="When I check out a game, copy its system's BIOS from my BIOS Vault into "
                         "this machine's emulators if they don't have it", variable=self.v_bios).grid(
             row=r, column=0, columnspan=3, sticky="w", pady=(8, 0)); r += 1
@@ -1498,6 +1501,71 @@ class SettingsDialog(tk.Toplevel):
                                  self.test_label.config(text=msg, foreground=color)))
         threading.Thread(target=work, daemon=True).start()
 
+    def _system_folders_section(self, f, r, cfg):
+        """Systems kept somewhere else on this machine (e.g. Xbox 360 and PS3 on another drive)."""
+        self.sys_folders = dict(cfg.get("system_folders") or {})
+        ttk.Label(f, text="Systems kept elsewhere on this machine:").grid(row=r, column=0, sticky="nw", pady=(8, 0))
+        box = ttk.Frame(f)
+        box.grid(row=r, column=1, columnspan=2, sticky="ew", padx=6, pady=(8, 0)); r += 1
+        self.sf_list = tk.Listbox(box, height=3, exportselection=False)
+        self.sf_list.pack(side="left", fill="x", expand=True)
+        bb = ttk.Frame(box)
+        bb.pack(side="left", padx=(6, 0))
+        ttk.Button(bb, text="Add…", command=self._add_system_folder).pack(fill="x")
+        ttk.Button(bb, text="Remove", command=self._remove_system_folder).pack(fill="x", pady=(4, 0))
+        ttk.Label(f, text="A system here is read from its own folder (another drive, say) as well as the ROM "
+                  "folder, and its games are checked out there.", foreground=apptheme.DIM,
+                  wraplength=560).grid(row=r, column=1, columnspan=2, sticky="w"); r += 1
+        self._fill_system_folders()
+        return r
+
+    def _fill_system_folders(self):
+        self.sf_list.delete(0, "end")
+        self.sf_rows = sorted(self.sys_folders, key=lambda k: L.system_name(k).lower())
+        for k in self.sf_rows:
+            self.sf_list.insert("end", f"{L.system_name(k)}  →  {self.sys_folders[k]}")
+
+    def _add_system_folder(self):
+        names = sorted({L.system_name(k): k for k in L.SYSTEMS}.items(), key=lambda kv: kv[0].lower())
+        dlg = tk.Toplevel(self)
+        dlg.title("Keep a system somewhere else")
+        dlg.transient(self)
+        fr = ttk.Frame(dlg, padding=12)
+        fr.pack(fill="both", expand=True)
+        ttk.Label(fr, text="System:").grid(row=0, column=0, sticky="w")
+        v_sys = tk.StringVar()
+        cb = ttk.Combobox(fr, textvariable=v_sys, values=[n for n, _k in names], state="readonly", width=34)
+        cb.grid(row=0, column=1, sticky="w", padx=6)
+        ttk.Label(fr, text="Its folder:").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        v_dir = tk.StringVar()
+        ttk.Entry(fr, textvariable=v_dir, width=44).grid(row=1, column=1, sticky="ew", padx=6, pady=(6, 0))
+        ttk.Button(fr, text="Browse…", command=lambda: self._browse(v_dir)).grid(row=1, column=2, pady=(6, 0))
+
+        def ok():
+            key = dict(names).get(v_sys.get())
+            folder = v_dir.get().strip()
+            if not key or not folder:
+                messagebox.showinfo(APP_NAME, "Choose a system and its folder.", parent=dlg)
+                return
+            if not Path(folder).is_dir():
+                messagebox.showerror(APP_NAME, f"{folder} isn't a folder on this machine.", parent=dlg)
+                return
+            self.sys_folders[key] = folder
+            self._fill_system_folders()
+            dlg.destroy()
+        bb = ttk.Frame(fr)
+        bb.grid(row=2, column=0, columnspan=3, sticky="e", pady=(10, 0))
+        ttk.Button(bb, text="Add", command=ok).pack(side="left")
+        ttk.Button(bb, text="Cancel", command=dlg.destroy).pack(side="left", padx=(6, 0))
+        self._sf_dialog = (dlg, v_sys, v_dir, ok)          # for tests
+        return dlg
+
+    def _remove_system_folder(self):
+        sel = self.sf_list.curselection()
+        if sel:
+            self.sys_folders.pop(self.sf_rows[sel[0]], None)
+            self._fill_system_folders()
+
     def download_rclone(self):
         self.v_rclone.set("Downloading…")
 
@@ -1530,6 +1598,7 @@ class SettingsDialog(tk.Toplevel):
         cfg["machine_label"] = self.v_label.get().strip()
         cfg["rclone"] = self.v_rclone.get().strip()
         cfg["bios_on_checkout"] = bool(self.v_bios.get())
+        cfg["system_folders"] = dict(self.sys_folders)
         if self.v_kind.get() == "share":
             cfg["share"] = {"host": self.v_host.get().strip(), "share": self.v_share.get().strip(),
                             "folder": self.v_sub.get().strip(), "user": self.v_user.get().strip()}

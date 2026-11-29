@@ -698,12 +698,16 @@ def _replace_conf_section(path: Path, name: str, section: str):
 # The library: index, shared curation, per-machine checkouts
 # ---------------------------------------------------------------------------
 class Library:
-    def __init__(self, runner, location: str, local_roms: str, machine: str = "", label: str = ""):
+    def __init__(self, runner, location: str, local_roms: str, machine: str = "", label: str = "",
+                 system_folders=None):
         self.runner = limit_runner(runner)
         if getattr(runner, "conf", "") and Path(runner.conf) == OWN_RCLONE_CONF:
             ensure_share_options(OWN_RCLONE_CONF)
         self.location = location
         self.local_roms = local_roms
+        # systems kept somewhere else on this machine (another drive): {canonical system: folder}
+        self.system_folders = {canonical(k): str(v) for k, v in (system_folders or {}).items() if str(v).strip()}
+        self.local_roots = {}      # key -> the folder holding a local game, for games in system_folders
         self.machine = machine or machine_id()
         self.label = label or default_machine_label()
         self.items = {}            # key -> Item (library)
@@ -759,7 +763,7 @@ class Library:
         self.load_shared()
 
     def refresh_local(self):
-        local, sysdirs, offline = {}, {}, {}
+        local, sysdirs, offline, roots = {}, {}, {}, {}
         if self.local_roms:
             for sysdir, lst in build_items(list_local(Path(self.local_roms))).items():
                 sysdirs.setdefault(canonical(sysdir), sysdir)
@@ -770,32 +774,53 @@ class Library:
                     continue
                 offline[canonical(sysdir)] = (sysdir, target)
                 sysdirs.setdefault(canonical(sysdir), sysdir)
+        for system, folder in self.system_folders.items():
+            p = Path(folder)
+            sysdirs[system] = sysdirs.get(system) or system
+            if not p.is_dir():                    # that drive isn't connected right now
+                offline[system] = (p.name or folder, folder)
+                continue
+            offline.pop(system, None)
+            entries = [(f"{system}/{rel}", size, mtime, is_dir) for rel, size, mtime, is_dir in list_local(p)]
+            for _sysdir, lst in build_items(entries).items():
+                for it in lst:
+                    local[it.key] = it            # this folder is where the system lives on this machine
+                    roots[it.key] = p
         with self.lock:
             self.local, self.local_sysdirs, self.offline = local, sysdirs, offline
+            self.local_roots = roots
+
+    def item_dir(self, item) -> Path:
+        """The system folder holding a game on this machine."""
+        return self.local_roots.get(item.key) or Path(self.local_roms) / item.sysdir
 
     # -- drives (a system folder can be a link to an SD card) ---------------------
     def system_path(self, system: str) -> Path:
+        """Where this system's games go on this machine: its own folder if one is set, else the
+        system's folder in the ROM folder."""
+        if system in self.system_folders:
+            return Path(self.system_folders[system])
         return Path(self.local_roms) / self.local_dir_for(system)
 
     def system_space(self, system: str):
         """(total, used, free) of the drive this system's games go to; None if its card is out."""
-        if system in self.offline or not self.local_roms:
+        if system in self.offline or not (self.local_roms or system in self.system_folders):
             return None
         return disk_space(os.path.realpath(self.system_path(system)))
 
     def drives(self) -> list:
         """[(label, total, used, free, [systems])] for each drive this machine's ROMs are on:
         the ROM folder's own drive first, then any card a system folder links to."""
-        if not self.local_roms:
+        if not self.local_roms and not self.system_folders:
             return []
         out = {}
-        root_dev, root_mount = drive_of(self.local_roms)
+        root_dev, root_mount = drive_of(self.local_roms) if self.local_roms else (None, "")
         if root_dev is not None:
             out[root_dev] = [root_mount, []]
-        for system, sysdir in sorted(self.local_sysdirs.items()):
+        for system in sorted(self.local_sysdirs):
             if system in self.offline:
                 continue
-            dev, mount = drive_of(Path(self.local_roms) / sysdir)
+            dev, mount = drive_of(self.system_path(system))
             if dev is None:
                 continue
             out.setdefault(dev, [mount, []])[1].append(system)
