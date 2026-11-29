@@ -409,6 +409,10 @@ its `--rom-library` launch option or its name).
 - **Space used by artwork:** Artwork… shows what the pictures, information and thumbnails take
   on this machine, and the library's shared copy on the share (**Open folder** opens this
   machine's copy).
+- **Systems kept elsewhere on this machine** (Settings): give a system its own folder, e.g. Xbox 360
+  and PS3 on another drive. The Library reads it as well as the ROM folder, those games count as on this
+  machine, and checkouts, check-ins and Add to library use that folder. If the drive isn't connected,
+  the system shows as not connected and checkouts say so.
 - **Edit information…** (game menu, or **Edit…** in the details panel): title, release, genre,
   players, developer, publisher and description, saved to the library for every machine. Look-ups
   and matches never replace what you edit; empty a field to remove it. The game's file isn't renamed.
