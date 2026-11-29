@@ -591,6 +591,29 @@ def missing_links(root: Path) -> dict:
     return out
 
 
+def live_system_dirs(root: Path) -> dict:
+    """{canonical system: folder name} for system folders in a local ROM folder that exist (links
+    followed). With two names for one system, the one named like EmuDeck's wins."""
+    out = {}
+    root = Path(root)
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return out
+    for n in names:
+        if n.startswith(".") or n.lower() in NOT_SYSTEMS:
+            continue
+        try:
+            if not (root / n).is_dir():
+                continue
+        except OSError:
+            continue
+        system = canonical(n)
+        if system not in out or n.lower() == system:
+            out[system] = n
+    return out
+
+
 def drive_of(path) -> tuple:
     """(device id, mount point) of the drive a path is on, following links; (None, '') if missing."""
     try:
@@ -907,11 +930,17 @@ class Library:
                 sysdirs.setdefault(canonical(sysdir), sysdir)
                 for it in lst:
                     local[it.key] = it
+            live = live_system_dirs(Path(self.local_roms))
+            for system, sysdir in live.items():       # an empty folder (or link) that works still counts
+                sysdirs.setdefault(system, sysdir)
             for sysdir, target in missing_links(Path(self.local_roms)).items():
                 if sysdir.lower() in NOT_SYSTEMS:
                     continue
-                offline[canonical(sysdir)] = (sysdir, target)
-                sysdirs.setdefault(canonical(sysdir), sysdir)
+                system = canonical(sysdir)
+                if system in live:                    # another folder for this system works: use that one
+                    continue
+                offline[system] = (sysdir, target)
+                sysdirs.setdefault(system, sysdir)
         for system, folder in self.system_folders.items():
             p = Path(folder)
             sysdirs[system] = sysdirs.get(system) or system
