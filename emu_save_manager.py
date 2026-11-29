@@ -417,7 +417,8 @@ def launch_library(*args):
         out = None
     try:
         # anything the Library prints (an error before its log is ready, too) is kept in that file
-        return subprocess.Popen(cmd, close_fds=True, stdout=out or subprocess.DEVNULL,
+        import updater
+        return subprocess.Popen(cmd, close_fds=True, stdout=out or subprocess.DEVNULL, env=updater.child_env(),
                                 stderr=subprocess.STDOUT if out else subprocess.DEVNULL)
     except OSError:
         return None

@@ -165,7 +165,8 @@ def systemd_unit(command=None) -> str:
 
 def _start_detached(cmd):
     flags = 0x00000008 | 0x08000000 | 0x00000200   # DETACHED_PROCESS | CREATE_NO_WINDOW | NEW_PROCESS_GROUP
-    subprocess.Popen(cmd, creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL,
+    import updater
+    subprocess.Popen(cmd, creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL, env=updater.child_env(),
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
