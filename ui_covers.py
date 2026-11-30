@@ -85,6 +85,24 @@ class CoverShapes:
             pass
 
 
+_FONTS = {}
+
+
+def font(size, bold=False):
+    """A named font kept open for the whole session. Widgets and canvas text given a font
+    description ("TkDefaultFont", 9) open it when first used and close it when the last user goes,
+    so redrawing the covers or the details pane opened and closed the same fonts over and over."""
+    root = tk._get_default_root()
+    key = (id(root), size, bold)
+    f = _FONTS.get(key)
+    if f is None:
+        from tkinter import font as tkfont
+        base = tkfont.nametofont("TkDefaultFont", root=root).actual()
+        f = _FONTS[key] = tkfont.Font(root=root, family=base["family"], size=size,
+                                       weight="bold" if bold else "normal")
+    return f
+
+
 class ImageCache:
     """Cover thumbnails as Tk images, made in a background thread and kept for the most recent few hundred."""
     LIMIT = 600
@@ -283,7 +301,7 @@ class CoverGrid(ttk.Frame):
         c.delete("all")
         if not self.keys:
             c.create_text(c.winfo_width() // 2, 60, text="No games to show", fill="#b0b6c0",
-                          font=("TkDefaultFont", 12))
+                          font=font(12))
             return
         h = c.winfo_height()
         y0 = c.canvasy(0)
@@ -317,9 +335,9 @@ class CoverGrid(ttk.Frame):
         else:
             c.create_rectangle(x, y, x + self.tw, y + self.cover_h, fill="#1f3a37", outline=apptheme.LINE)
             c.create_text(x + self.tw // 2, y + 22, text=L.system_name(it.system), fill=apptheme.DIM,
-                          font=("TkDefaultFont", 8), width=self.tw - 10)
+                          font=font(8), width=self.tw - 10)
             c.create_text(x + self.tw // 2, y + self.cover_h // 2, text=app.display_title(key), fill="#e8ecf2",
-                          font=("TkDefaultFont", 10, "bold"), width=self.tw - 16, justify="center")
+                          font=font(10, True), width=self.tw - 16, justify="center")
         st = lib.status(key)[0]
         badge = None
         if app.active_job(key):
@@ -331,13 +349,13 @@ class CoverGrid(ttk.Frame):
         if badge:
             bx, by = x + self.tw - 16, top + 14                  # on the cover's corner
             c.create_oval(bx - 13, by - 13, bx + 13, by + 13, fill=badge[1], outline="white", width=2)
-            c.create_text(bx, by, text=badge[0], fill="white", font=("TkDefaultFont", 11, "bold"))
+            c.create_text(bx, by, text=badge[0], fill="white", font=font(11, True))
         if lib.is_favourite(key):
-            c.create_text(x + 14, top + 14, text="★", fill="#ffd54f", font=("TkDefaultFont", 15, "bold"))
+            c.create_text(x + 14, top + 14, text="★", fill="#ffd54f", font=font(15, True))
         stack = app.stack_badge(key) if hasattr(app, "stack_badge") else ""
         if stack:                                 # several discs or versions behind this cover
             sid = c.create_text(x + 8, y + self.cover_h - 8, text=stack, anchor="sw", fill="#ffffff",
-                                font=("TkDefaultFont", 8, "bold"))
+                                font=font(8, True))
             bb = c.bbox(sid)
             if bb:
                 r = c.create_rectangle(bb[0] - 4, bb[1] - 2, bb[2] + 4, bb[3] + 2, fill="#0b1716",
@@ -350,7 +368,7 @@ class CoverGrid(ttk.Frame):
             c.create_rectangle(x + 4, y + self.cover_h - 10, x + 4 + pw, y + self.cover_h - 4, fill="#b388ff", outline="")
         title = app.display_title(key)
         t = c.create_text(x + self.tw // 2, y + self.cover_h + 6, text=title, fill="white" if selected else "#e8ecf2",
-                          font=("TkDefaultFont", 9), width=self.tw, anchor="n", justify="center")
+                          font=font(9), width=self.tw, anchor="n", justify="center")
         bb = c.bbox(t)
         if bb and bb[3] - bb[1] > 34:                 # keep to two lines
             c.delete(t)
@@ -358,7 +376,7 @@ class CoverGrid(ttk.Frame):
             while len(short) > 3:
                 short = short[:-2]
                 t = c.create_text(x + self.tw // 2, y + self.cover_h + 6, text=short.rstrip() + "…",
-                                  fill="white" if selected else "#e8ecf2", font=("TkDefaultFont", 9),
+                                  fill="white" if selected else "#e8ecf2", font=font(9),
                                   width=self.tw, anchor="n", justify="center")
                 bb = c.bbox(t)
                 if bb and bb[3] - bb[1] <= 34:
@@ -470,11 +488,35 @@ class DetailsPanel(ttk.Frame):
         lbl.pack(anchor="w", fill="x")
         return lbl
 
-    def show(self, keys, stack=None):
+    def show(self, keys, stack=None, force=False):
+        """Show these games. The same games and state as already shown: nothing to rebuild."""
+        sig = self._signature(keys, stack)
+        if not force and sig == getattr(self, "_shown", None):
+            return
+        self._shown = sig
         try:
             self._show(keys, stack)
         finally:
             self._tag_wheel(self.inner)              # the new labels and pictures scroll the pane too
+
+    def _signature(self, keys, stack):
+        """What the pane would show: the games, their status and whether their pictures are in."""
+        app = self.app
+        keys = tuple(keys or ())
+        if not keys or not app.lib or len(keys) > 1 and stack is None:
+            return (keys, len(keys))
+        k = keys[0]
+        try:
+            st = tuple(app.lib.status(x)[0] for x in (stack.members if stack else keys))
+            fav = app.lib.is_favourite(k)
+            pics = tuple(app.images.images.get((k, kind, w, h)) is not None
+                         for kind, w, h in (("cover", self.cover_w, self.cover_h),
+                                            ("screenshot", self.pw - 40, int((self.pw - 40) * 0.75))))
+            rec = app.meta.get(k) if app.meta else {}
+            info = (rec.get("title"), rec.get("desc"), tuple(sorted(rec.get("media", {}))), rec.get("edited"))
+        except Exception:  # noqa - when in doubt, rebuild
+            return object()
+        return (keys, stack.key if stack else None, st, fav, pics, str(info))
 
     def _show(self, keys, stack=None):
         self._clear()
@@ -490,7 +532,7 @@ class DetailsPanel(ttk.Frame):
         lib = app.lib
         if len(keys) > 1:
             size = sum(lib.get(k).size for k in keys)
-            self._label(f"{len(keys)} games selected", font=("TkDefaultFont", 12, "bold")).pack(pady=(10, 2))
+            self._label(f"{len(keys)} games selected", font=font(12, True)).pack(pady=(10, 2))
             self._label(L.human(size))
             self._buttons(keys)
             return
@@ -511,7 +553,7 @@ class DetailsPanel(ttk.Frame):
                            else "Loading…", fill="#c0c6d0")
             ph.pack(pady=(6, 8))
         shown = it.title if not stack else L.version_label(it.title)
-        self._label(rec.get("title") or shown, font=("TkDefaultFont", 13, "bold"))
+        self._label(rec.get("title") or shown, font=font(13, True))
         if rec.get("title") and rec["title"] != shown:
             self._label(shown, foreground=apptheme.DIM)
         facts = [("System", L.system_name(it.system)), ("Released", rec.get("date") or rec.get("year")),
@@ -552,7 +594,7 @@ class DetailsPanel(ttk.Frame):
         if src:
             names = {"es-de": "ES-DE", "screenscraper": "ScreenScraper", "libretro": "libretro thumbnails",
                      "manual": "ScreenScraper (picked by hand)"}
-            self._label(f"Information from {names.get(src, src)}", foreground=apptheme.DIM, font=("TkDefaultFont", 8)).pack(pady=(8, 0))
+            self._label(f"Information from {names.get(src, src)}", foreground=apptheme.DIM, font=font(8)).pack(pady=(8, 0))
         row = ttk.Frame(self.inner)
         row.pack(anchor="w", pady=(6, 10))
         if app.can_match():
@@ -567,7 +609,7 @@ class DetailsPanel(ttk.Frame):
         app, lib = self.app, self.app.lib
         ttk.Separator(self.inner).pack(fill="x", pady=8)
         self._label(stack.badge().capitalize() + " (right-click or LT for one of them)",
-                    font=("TkDefaultFont", 10, "bold"))
+                    font=font(10, True))
         marks = {"here": "✔", "partial": "◐", "local_only": "●", "card_out": "▣", "not_here": "·"}
         for label, discs in zip(stack.labels, stack.versions):
             self._label(label, foreground=apptheme.TEXT)
@@ -622,7 +664,7 @@ class ArtworkDialog(tk.Toplevel):
         f.columnconfigure(1, weight=1)
         r = 0
         ttk.Label(f, text="Where game information comes from (tried in this order)",
-                  font=("TkDefaultFont", 11, "bold")).grid(row=r, column=0, columnspan=3, sticky="w"); r += 1
+                  font=font(11, True)).grid(row=r, column=0, columnspan=3, sticky="w"); r += 1
         es = app.esde_source()
         ttk.Checkbutton(f, text="ES-DE on this machine", variable=self.v_esde).grid(row=r, column=0, sticky="w", pady=(6, 0))
         ttk.Label(f, text=(es.summary() + ". Run this on the machine where you scraped in ES-DE.") if es.available
@@ -919,7 +961,7 @@ class MatchDialog(tk.Toplevel):
         self.geometry("560x380")
         f = ttk.Frame(self, padding=10)
         f.pack(fill="both", expand=True)
-        ttk.Label(f, text=f"{it.title}  ({L.system_name(it.system)})", font=("TkDefaultFont", 10, "bold")).pack(anchor="w")
+        ttk.Label(f, text=f"{it.title}  ({L.system_name(it.system)})", font=font(10, True)).pack(anchor="w")
         row = ttk.Frame(f)
         row.pack(fill="x", pady=6)
         import re

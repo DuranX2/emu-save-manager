@@ -521,7 +521,7 @@ class LibraryApp(tk.Tk):
         if self.view == "covers":
             self.draw_soon()
         if self.details.key == key:
-            self.details.show(self.selected(), stack=self.selected_stack())
+            self.details_soon()
 
     def draw_soon(self):
         """One redraw of the covers for many pictures arriving together."""
@@ -1084,7 +1084,7 @@ class LibraryApp(tk.Tk):
         if self.view == "covers":
             self.grid_view.draw()
             if self.details.key and (keys is None or self.details.key in keys):
-                self.details.show(self.selected(), stack=self.selected_stack())
+                self.details_soon()
             return
         todo = list(keys) if keys is not None else list(self.tree.get_children())
         todo += [self.stack_of[k] for k in list(todo) if k in self.stack_of]
@@ -1125,12 +1125,31 @@ class LibraryApp(tk.Tk):
         raw = self.grid_view.sel if self.view == "covers" else self.tree.selection()
         return self.stacks.get(raw[0]) if len(raw) == 1 and raw[0] in self.stacks else None
 
+    DETAILS_DELAY = 150      # ms: the details pane follows once moving stops, not on every step
+
+    def details_soon(self, force=False):
+        """Update the details pane shortly; many calls in a row (holding the D-pad, pictures
+        arriving) make one update."""
+        if getattr(self, "_details_after", None) is not None:
+            try:
+                self.after_cancel(self._details_after)
+            except tk.TclError:
+                pass
+        self._details_force = force or getattr(self, "_details_force", False)
+
+        def go():
+            self._details_after = None
+            f, self._details_force = self._details_force, False
+            if self.lib:
+                self.details.show(self.selected(), stack=self.selected_stack(), force=f)
+        self._details_after = self.after(self.DETAILS_DELAY, go)
+
     def _update_selection(self):
         keys = self.selected()
         lib = self.lib
         stack = self.selected_stack()
         if lib:
-            self.details.show(keys, stack=stack)
+            self.details_soon()
         if not keys:
             self.sel_label.config(text="Select games (Ctrl or Shift for several)")
             for b in (self.btn_out, self.btn_in, self.btn_add, self.btn_fav, self.btn_info):
