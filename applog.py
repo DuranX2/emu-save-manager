@@ -22,6 +22,8 @@ import time
 from pathlib import Path
 
 FREEZE_SECONDS = 10
+SLOW_SECONDS = 2.5        # a shorter stall: log where the window was busy (at most every SLOW_EVERY)
+SLOW_EVERY = 20
 log = logging.getLogger("esm")
 _file = None
 
@@ -102,6 +104,9 @@ class Watchdog:
         self.running = False
         self._after = None
         self.frozen_since = None
+        self.tk_thread = threading.get_ident()      # made on the Tk thread
+        self.last_slow = 0.0
+        self.slow_logged = False
 
     def start(self):
         self.running = True
@@ -125,10 +130,26 @@ class Watchdog:
             except Exception:  # noqa
                 self.running = False
 
+    def _slow(self, idle):
+        """The window is busy for a few seconds: note where (only the window's thread)."""
+        frame = sys._current_frames().get(self.tk_thread)
+        if frame is None:
+            return
+        where = "".join(traceback.format_stack(frame, limit=14)).rstrip()
+        log.warning("The window has been busy for %.1f s, in:\n%s", idle, where)
+        flush()
+
     def _watch(self):
         while self.running:
-            time.sleep(1)
+            time.sleep(0.5)
             idle = time.monotonic() - self.beat
+            now = time.monotonic()
+            if idle >= SLOW_SECONDS and not self.slow_logged and self.frozen_since is None \
+                    and now - self.last_slow >= SLOW_EVERY:
+                self.slow_logged, self.last_slow = True, now
+                self._slow(idle)
+            elif idle < SLOW_SECONDS:
+                self.slow_logged = False
             if idle >= self.seconds and self.frozen_since is None:
                 self.frozen_since = self.beat
                 log.warning("The window hasn't responded for %d s. What every thread is doing:", idle)

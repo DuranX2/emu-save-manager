@@ -11,6 +11,7 @@ and, when asked to, adds games to the library.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import platform
@@ -157,13 +158,15 @@ _VARIANT = re.compile(r"^(?:beta|proto|prototype|demo|sample|kiosk|preview|alpha
 _REV = re.compile(r"^(?:rev(?:ision)?\s*([0-9a-z.]+)|v\s*([0-9][0-9a-z.]*))$", re.I)
 
 
+@functools.lru_cache(maxsize=200_000)            # titles don't change: work each out once
 def title_tags(title: str):
     """('Final Fantasy VII', ['USA', 'Disc 1']) from 'Final Fantasy VII (USA) (Disc 1)'."""
-    tags = [t.strip() for t in _TAG.findall(title)]
+    tags = tuple(t.strip() for t in _TAG.findall(title))
     base = _TAG.sub("", title).strip()
     return base, tags
 
 
+@functools.lru_cache(maxsize=200_000)            # titles don't change: work each out once
 def stack_key(system: str, title: str) -> str:
     """Titles that differ only in disc, region, language, revision or variant tags share a key."""
     base, _tags = title_tags(title)
@@ -173,6 +176,7 @@ def stack_key(system: str, title: str) -> str:
     return f"{system}/{base}" if base else ""
 
 
+@functools.lru_cache(maxsize=200_000)            # titles don't change: work each out once
 def disc_of(title: str):
     """The disc number in a title (1 for 'Disc 1', 2 for 'Side B'), or None."""
     for t in title_tags(title)[1]:
@@ -183,12 +187,14 @@ def disc_of(title: str):
     return None
 
 
+@functools.lru_cache(maxsize=200_000)            # titles don't change: work each out once
 def version_label(title: str) -> str:
     """The title without its disc tag: one version of the game."""
     return re.sub(r"\s+", " ", _TAG.sub(lambda m: "" if _DISC.match(m.group(1).strip()) else m.group(0),
                                         title)).strip()
 
 
+@functools.lru_cache(maxsize=200_000)            # titles don't change: work each out once
 def region_rank(title: str) -> int:
     """0 USA (and World), 1 Europe, 2 Japan, 3 anything else: the preferred order."""
     best = 3
@@ -200,6 +206,7 @@ def region_rank(title: str) -> int:
     return best
 
 
+@functools.lru_cache(maxsize=200_000)            # titles don't change: work each out once
 def variant_rank(title: str) -> tuple:
     """(0 release / 1 variant, newest revision first) for ordering versions of one region."""
     variant, rev = 0, 0.0
@@ -1070,8 +1077,23 @@ class Library:
 
     # -- this machine's checkouts ----------------------------------------------
     def manifest(self) -> dict:
-        m = _read_json(LOCAL_MANIFEST, {})
-        return rekey_dict(m.get(self.location, {})) if isinstance(m, dict) else {}
+        """This machine's checkouts for this library (a copy you may change)."""
+        return dict(self._manifest_view())
+
+    def _manifest_view(self) -> dict:
+        """The checkouts, read again only when the file changes (with 10,000+ checkouts, reading
+        it for every tile drawn slowed the window down). For lookups: don't change it."""
+        try:
+            st = os.stat(LOCAL_MANIFEST)
+            stamp = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            stamp = None
+        cached = getattr(self, "_manifest_cache", None)
+        if cached is None or cached[0] != stamp:
+            m = _read_json(LOCAL_MANIFEST, {})
+            cached = (stamp, rekey_dict(m.get(self.location, {})) if isinstance(m, dict) else {})
+            self._manifest_cache = cached
+        return cached[1]
 
     def _save_manifest(self, mine: dict):
         m = _read_json(LOCAL_MANIFEST, {})
@@ -1079,6 +1101,7 @@ class Library:
             m = {}
         m[self.location] = mine
         _write_json(LOCAL_MANIFEST, m)
+        self._manifest_cache = None
 
     def record(self, key, present: bool):
         mine = self.manifest()
@@ -1121,7 +1144,7 @@ class Library:
             return "local_only", "Only on this machine"
         if not loc:
             system = key.split("/", 1)[0]
-            if system in self.offline and key in self.manifest():
+            if system in self.offline and key in self._manifest_view():
                 return "card_out", self.offline[system][1]
             return "not_here", ""
         want = {p: s for p, (s, _) in lib.files.items()}
