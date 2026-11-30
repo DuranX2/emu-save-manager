@@ -111,7 +111,9 @@ class LibraryApp(tk.Tk):
         import updater
         applog.log.info("ROM Library %s starting on %s", updater.current_version() or "(dev)", SYSTEM)
         applog.catch_crashes(self)                  # errors in the window go to the log too
-        self.watchdog = applog.Watchdog(self).start()
+        self.watchdog = applog.Watchdog(self)
+        self.watchdog.extra = self._health_extra         # Library numbers in the health line
+        self.watchdog.start()
         self._draw_pending = None
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         self.compact = sh < 900
@@ -545,6 +547,19 @@ class LibraryApp(tk.Tk):
 
     def can_match(self):
         return M.ScreenScraperSource(M.load_ss_creds()).available
+
+    def _health_extra(self):
+        """A few numbers for the log's health line (read from the profiler's thread: no Tk calls)."""
+        parts = []
+        if self.lib:
+            parts.append(f"{len(self.lib.items)} games, {len(self.lib.local)} here")
+        if getattr(self, "images", None) is not None:
+            parts.append(f"{len(self.images.images)} pictures cached, {len(self.images.pending)} waiting")
+        if self.q:
+            jobs = self.q.snapshot()
+            parts.append(f"{len(jobs)} transfers listed")
+        parts.append(f"{self.events.qsize()} events waiting")
+        return ", ".join(parts)
 
     def open_updates(self):
         """Check for and install updates from here too (one install updates both apps)."""

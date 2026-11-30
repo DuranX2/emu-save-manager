@@ -86,6 +86,40 @@ wd.stop(); applog.flush()
 text = (T / "logs/logs/speed.log").read_text()
 ok("The window has been busy for" in text and "busy_here" in text, text[-600:])
 ok("hasn't responded" not in text, "not reported as a freeze")
-root.destroy()
 print("3. a few seconds' stall is logged with where the window was busy: ok")
+
+# 4. the profiler: where a sluggish (not stuck) window spends its time, and which thread uses the CPU
+applog.SAMPLE_SECONDS, applog.REPORT_SECONDS, applog.HEALTH_SECONDS = 0.05, 2, 3
+stop = []
+
+
+def spinner():                                 # a background thread burning CPU
+    while not stop:
+        sum(i * i for i in range(2000))
+
+
+import threading
+threading.Thread(target=spinner, name="spinner", daemon=True).start()
+
+
+def sluggish_redraw():                         # many short busy spells: never 2.5 s at once
+    end = time.time() + 0.4
+    while time.time() < end:
+        pass
+    root.after(30, sluggish_redraw)
+
+
+wd = applog.Watchdog(root)
+wd.extra = lambda: "12 pictures cached"
+wd.start()
+root.after(10, sluggish_redraw)
+end = time.time() + 5
+while time.time() < end:
+    root.update(); time.sleep(0.01)
+wd.stop(); stop.append(1); applog.flush()
+text = (T / "logs/logs/speed.log").read_text()
+ok("The window was busy" in text and "sluggish_redraw" in text, text[-900:])
+ok("Health:" in text and "spinner" in text and "12 pictures cached" in text, text[-900:])
+root.destroy()
+print("4. the profiler names where the window's time goes and which thread uses the CPU: ok")
 print(f"test_library_speed: {checks} checks passed OK")
