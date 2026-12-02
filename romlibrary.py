@@ -621,6 +621,16 @@ def live_system_dirs(root: Path) -> dict:
     return out
 
 
+def _is_within(child, parent) -> bool:
+    """True when the folder `child` is `parent` or inside it, links followed on both sides."""
+    try:
+        c = os.path.normcase(os.path.realpath(child))
+        p = os.path.normcase(os.path.realpath(parent))
+        return os.path.commonpath([c, p]) == p
+    except (OSError, ValueError):             # different drives on Windows
+        return False
+
+
 def drive_of(path) -> tuple:
     """(device id, mount point) of the drive a path is on, following links; (None, '') if missing."""
     try:
@@ -932,9 +942,12 @@ class Library:
 
     def refresh_local(self):
         local, sysdirs, offline, roots = {}, {}, {}, {}
+        replaced = self.replaced_sysdirs()
         if self.local_roms:
             for sysdir, lst in build_items(list_local(Path(self.local_roms))).items():
                 sysdirs.setdefault(canonical(sysdir), sysdir)
+                if sysdir in replaced:            # its own folder is a subfolder (xbox360/roms): read only that
+                    continue
                 for it in lst:
                     local[it.key] = it
             live = live_system_dirs(Path(self.local_roms))
@@ -963,6 +976,25 @@ class Library:
         with self.lock:
             self.local, self.local_sysdirs, self.offline = local, sysdirs, offline
             self.local_roots = roots
+
+    def replaced_sysdirs(self) -> set:
+        """Folder names in the ROM folder whose system has its own folder INSIDE them (e.g. Xbox 360
+        set to Emulation/roms/xbox360/roms on the Deck, where the rest of xbox360/ is cache folders).
+        Only the own folder is read for those; a folder on another drive is read as well as the ROM
+        folder's."""
+        out = set()
+        if not self.local_roms or not self.system_folders:
+            return out
+        root = Path(self.local_roms)
+        try:
+            names = os.listdir(root)
+        except OSError:
+            return out
+        for n in names:
+            folder = self.system_folders.get(canonical(n))
+            if folder and (root / n).is_dir() and _is_within(folder, root / n):
+                out.add(n)
+        return out
 
     def item_dir(self, item) -> Path:
         """The system folder holding a game on this machine."""

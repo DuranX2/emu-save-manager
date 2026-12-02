@@ -1678,7 +1678,8 @@ class SettingsDialog(tk.Toplevel):
         ttk.Button(bb, text="Add…", command=self._add_system_folder).pack(fill="x")
         ttk.Button(bb, text="Remove", command=self._remove_system_folder).pack(fill="x", pady=(4, 0))
         ttk.Label(f, text="A system here is read from its own folder (another drive, say) as well as the ROM "
-                  "folder, and its games are checked out there.", foreground=apptheme.DIM,
+                  "folder, and its games are checked out there. A folder inside the system's ROM folder "
+                  "(such as xbox360/roms) is read instead of it, so the rest of that folder isn't listed.", foreground=apptheme.DIM,
                   wraplength=560).grid(row=r, column=1, columnspan=2, sticky="w"); r += 1
         self._fill_system_folders()
         return r

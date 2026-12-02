@@ -412,7 +412,9 @@ its `--rom-library` launch option or its name).
 - **Systems kept elsewhere on this machine** (Settings): give a system its own folder, e.g. Xbox 360
   and PS3 on another drive. The Library reads it as well as the ROM folder, those games count as on this
   machine, and checkouts, check-ins and Add to library use that folder. If the drive isn't connected,
-  the system shows as not connected and checkouts say so.
+  the system shows as not connected and checkouts say so. A folder inside the system's own ROM folder
+  (e.g. `Emulation/roms/xbox360/roms` on the Steam Deck, where the rest of `xbox360` holds cache folders)
+  is read *instead of* that system's ROM folder, so only the games in it are listed.
 - **Stacks** (View → "Stack discs & regions", on by default): a game's discs, regions and variants
   (revisions, betas, demos, copies in another format) show as one entry with a badge such as
   "3 discs · 2 versions". The stack stands for its preferred version (USA, then Europe, then Japan;
