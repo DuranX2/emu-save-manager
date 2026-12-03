@@ -951,7 +951,7 @@ class Scraper:
 
     def run(self):
         lib = self.store.lib
-        todo = [k for k in self.keys if lib.items.get(k) and self._needs(k)]
+        todo = [k for k in self.keys if lib.get(k) and self._needs(k)]     # library games and ones only on this machine
         todo.sort(key=lambda k: k.split("/", 1)[0])      # system by system (stable within one)
         total, since_flush = len(todo), 0
         local_only = all(src.name == "es-de" for src in self.sources)
@@ -971,7 +971,7 @@ class Scraper:
             if self.cancelled:
                 self.message = "Stopped."
                 break
-            item = lib.items[key]
+            item = lib.get(key)
             sys_now = key.split("/", 1)[0]
             if system is not None and sys_now != system:
                 self.store.flush_async(info_systems=[system])     # a system is done: save its file once

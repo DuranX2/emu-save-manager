@@ -306,7 +306,7 @@ def game_items(app, keys, parts=True):
                 import ui_covers
                 ui_covers.MatchDialog(a, key)
             items.append(("Wrong artwork? Find the right game…", match))
-        if key in lib.items and getattr(a, "meta", None) is not None:
+        if lib.get(key) and getattr(a, "meta", None) is not None:
             items.append(("Edit information…", lambda: a.edit_info(key)))
             items.append(("Use my own cover picture…", lambda: a.choose_picture(key, "cover")))
             items.append(("Use my own screenshot…", lambda: a.choose_picture(key, "screenshot")))
@@ -316,7 +316,7 @@ def game_items(app, keys, parts=True):
         if len(keys) > 1:                           # the preferred version's discs: still one game
             key = keys[0]
             items.append(("Details…", a.show_details))
-            if key in lib.items and getattr(a, "meta", None) is not None:
+            if lib.get(key) and getattr(a, "meta", None) is not None:
                 items.append(("Edit information…", lambda: a.edit_info(key)))
                 items.append(("Use my own cover picture…", lambda: a.choose_picture(key, "cover")))
     return items

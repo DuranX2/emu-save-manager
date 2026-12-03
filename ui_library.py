@@ -675,7 +675,7 @@ class LibraryApp(tk.Tk):
             self.set_status("Artwork is already being looked up; wait for it or stop it in Artwork…")
             return
         cfg = self.cfg.get("artwork", {})
-        keys = [k for k, it in self.lib.items.items() if it.system == system]
+        keys = [k for k in self.lib.all_keys() if self.lib.get(k).system == system]
         self.start_scrape(keys, esde=cfg.get("esde", True), ss=cfg.get("screenscraper", True),
                           lr=cfg.get("libretro", True))
 
@@ -1277,7 +1277,7 @@ class LibraryApp(tk.Tk):
 
     def edit_info(self, key=None):
         keys = [key] if key else self.selected()[:1]
-        if len(keys) == 1 and keys[0] in self.lib.items and self.meta is not None:
+        if len(keys) == 1 and self.lib.get(keys[0]) and self.meta is not None:
             C.EditInfoDialog(self, keys[0])
 
     def save_info(self, key, fields):

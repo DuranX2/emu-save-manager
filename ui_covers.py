@@ -600,7 +600,7 @@ class DetailsPanel(ttk.Frame):
         if app.can_match():
             ttk.Button(row, text="Wrong game? Find the right one…",
                        command=lambda: MatchDialog(app, key)).pack(side="left", padx=(0, 6))
-        if key in app.lib.items and getattr(app, "meta", None) is not None:
+        if app.lib.get(key) and getattr(app, "meta", None) is not None:
             ttk.Button(row, text="Choose cover…", command=lambda: app.choose_picture(key, "cover")).pack(side="left")
             ttk.Button(row, text="Edit…", command=lambda: app.edit_info(key)).pack(side="left", padx=(6, 0))
 
@@ -778,7 +778,7 @@ class ArtworkDialog(tk.Toplevel):
         self.skip_label.config(text=text or "nothing")
 
     def choose_skip(self):
-        systems = sorted({it.system for it in self.app.lib.items.values()}, key=L.system_name)
+        systems = sorted({self.app.lib.get(k).system for k in self.app.lib.all_keys()}, key=L.system_name)
         d = SystemPicker(self, systems, self.app.scrape_skip(), title="Leave out of artwork look-ups",
                          text="These systems are skipped when looking up all games. You can still look one "
                               "up on its own (right-click it, or LT on a controller).")
@@ -810,10 +810,10 @@ class ArtworkDialog(tk.Toplevel):
         if scope == "selected":
             keys = app.selected()
         elif scope == "system":
-            keys = [k for k in app.lib.items if app.lib.items[k].system == app.system_sel]
+            keys = [k for k in app.lib.all_keys() if app.lib.get(k).system == app.system_sel]
         else:
             skip = app.scrape_skip()
-            keys = [k for k, it in app.lib.items.items() if it.system not in skip]
+            keys = [k for k in app.lib.all_keys() if app.lib.get(k).system not in skip]   # incl. games only here
         app.start_scrape(keys, esde=self.v_esde.get(), ss=self.v_ss.get(), lr=self.v_lr.get(),
                          refresh=self.v_refresh.get())
         self.sync_buttons()
