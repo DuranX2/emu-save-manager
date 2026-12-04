@@ -60,6 +60,9 @@ EMUDECK_SUBPATHS = {
     ("Xemu", "HDD and EEPROM"): "xemu",
     ("Yuzu", "Saves"): "yuzu/saves",
     ("Yuzu", "Profiles"): "yuzu/profiles",
+    ("Ryujinx", "Saves"): "ryujinx/saves",              # EmuDeck's Emulation/saves/ryujinx/{saves,saveMeta,
+    ("Ryujinx", "Save Metadata"): "ryujinx/saveMeta",   # system_saves}; its 4th link ("system") holds the
+    ("Ryujinx", "System Saves"): "ryujinx/system_saves",  # keys, and is left out on purpose
     ("Azahar", "Saves"): "azahar/saves",
     ("Azahar", "Save States"): "azahar/states",
     ("melonDS", "Saves"): "melonds/saves",

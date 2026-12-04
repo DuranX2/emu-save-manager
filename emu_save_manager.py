@@ -115,6 +115,11 @@ def builtin_profiles():
                     flat / "info.cemu.Cemu" / "data" / "Cemu" / "mlc01"])
     # Xbox 360 content types inside Xenia's content/<profile or 0...0>/<title id>/ folders that are
     # downloads, not saves: DLC, title updates, installed/on-demand/arcade/demo games.
+    ryujinx_roots = [config / "Ryujinx",                                         # Linux, EmuDeck on the Deck
+                     HOME / "emudeck" / "EmulationStation-DE" / "Emulators" / "Ryujinx" / "portable",
+                     appdata / "Ryujinx",
+                     mac / "Ryujinx",
+                     flat / "org.ryujinx.Ryujinx" / "config" / "Ryujinx"]
     XENIA_NOT_SAVES = ("00000002", "000B0000", "00004000", "00007000", "000D0000", "00080000")
 
     return _with_emudeck_folders({
@@ -211,6 +216,19 @@ def builtin_profiles():
                 loc("Profiles",
                     [appdata / "yuzu" / "nand" / "system" / "save" / "8000000000000010" / "su" / "avators",
                      data / "yuzu" / "nand" / "system" / "save" / "8000000000000010" / "su" / "avators"]),
+            ],
+        },
+        "Ryujinx": {
+            "prefer_emudeck": True,
+            "notes": "Nintendo Switch (Ryujinx / Ryubing). Game saves, their metadata, and Ryujinx's system "
+                     "saves - which hold the index of which save belongs to which game, so the three are kept "
+                     "together. Close Ryujinx before restoring. Keys are not saves: the BIOS Vault handles them. "
+                     "Start a game on one device and sync before starting it on the other, so both use the "
+                     "same save.",
+            "locations": [
+                loc("Saves", [r / "bis" / "user" / "save" for r in ryujinx_roots]),
+                loc("Save Metadata", [r / "bis" / "user" / "saveMeta" for r in ryujinx_roots]),
+                loc("System Saves", [r / "bis" / "system" / "save" for r in ryujinx_roots]),
             ],
         },
         "Azahar": {

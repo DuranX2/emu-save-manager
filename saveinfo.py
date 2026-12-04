@@ -473,6 +473,36 @@ def psp_serial(folder: str) -> str:
     return f"{m.group(1)}{m.group(2)}" if m else ""
 
 
+RYUJINX_INDEX = ("8000000000000000", "0", "imkvdb.arc")     # under bis/system/save
+
+
+def ryujinx_index(path) -> dict:
+    """Ryujinx's save index (bis/system/save/8000000000000000/0/imkvdb.arc, an IMKV key-value file):
+    {save folder name (16 hex, upper case): game title id (16 hex, upper case)}.
+    IMKV: 'IMKV', reserved u32, entry count u32; entries 'IMEN', key size u32, value size u32, key,
+    value. Key = SaveDataAttribute (u64 program id first); value = indexer value (u64 save id first)."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return {}
+    if len(data) < 12 or data[:4] != b"IMKV":
+        return {}
+    count = struct.unpack_from("<I", data, 8)[0]
+    out, off = {}, 12
+    for _ in range(min(count, 100000)):
+        if off + 12 > len(data) or data[off:off + 4] != b"IMEN":
+            break
+        ksz, vsz = struct.unpack_from("<II", data, off + 4)
+        key, val = data[off + 12:off + 12 + ksz], data[off + 12 + ksz:off + 12 + ksz + vsz]
+        off += 12 + ksz + vsz
+        if len(key) >= 8 and len(val) >= 8:
+            program = struct.unpack_from("<Q", key)[0]
+            save_id = struct.unpack_from("<Q", val)[0]
+            if program:
+                out[f"{save_id:016X}"] = f"{program:016X}"
+    return out
+
+
 def identify(emu: str, located: list) -> tuple[list[SaveGroup], list]:
     """located: [(location label, base Path, [rel posix str, ...])].
     Returns (groups, leftover) where leftover is [(label, rel)] not grouped."""
@@ -487,6 +517,14 @@ def identify(emu: str, located: list) -> tuple[list[SaveGroup], list]:
         return g
 
     pending_states = []           # resolved after saves (they borrow titles from saves)
+
+    ryu_index = {}
+    if emu == "Ryujinx":          # save folders are numbered; the index says which game each belongs to
+        bases = {lab: Path(b) for lab, b, _r in located if b is not None}
+        sys_base = bases.get("System Saves") or (bases["Saves"].parents[1] / "system" / "save"
+                                                 if "Saves" in bases else None)
+        if sys_base is not None:
+            ryu_index = ryujinx_index(sys_base.joinpath(*RYUJINX_INDEX))
 
     for label, base, rels in located:
         if base is None or not rels:           # location not found on this machine
@@ -591,6 +629,22 @@ def identify(emu: str, located: list) -> tuple[list[SaveGroup], list]:
                             id_kind="3ds", kind="state", detail=f"Save state, slot {int(ms.group(2))}",
                             needs_title=True)
                     g.files.append((label, rel, "Save state"))
+                    continue
+
+            # --- Switch (Ryujinx): bis/user/save/<save id>/..., index in the system saves ------
+            if emu == "Ryujinx":
+                if label == "System Saves":
+                    g = grp("ryujinx:system", system="Switch", kind="profile",
+                            title="Ryujinx system saves (incl. the index of game saves)")
+                    g.files.append((label, rel, "System data"))
+                    continue
+                sid = parts[0].upper() if parts and _RE_HEX16.match(parts[0]) else ""
+                if sid and len(parts) > 1:
+                    tid = ryu_index.get(sid, "")
+                    g = (grp(f"ryujinx:{sid}", system="Switch", game_id=tid, id_kind="switch", needs_title=True)
+                         if tid else grp(f"ryujinx:{sid}", system="Switch", title=f"Switch save {sid}",
+                                         detail="Not in Ryujinx's save index"))
+                    g.files.append((label, rel, "Save information" if label == "Save Metadata" else "Save data"))
                     continue
 
             # --- Switch (Yuzu): .../<user>/<16-hex title id>/... -------------
