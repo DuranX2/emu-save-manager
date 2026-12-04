@@ -362,6 +362,7 @@ class LibraryApp(tk.Tk):
         self.tree.pack(side="left", fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._update_selection())
         self.tree.bind("<Double-1>", lambda e: self.show_details())
+        self.tree.bind("<Return>", lambda e: self.show_details())      # a keyboard; A opens the action menu
         self.tree.bind("<Button-3>", self._games_context)
         self.games_touch = TouchScroll(self.tree)
         self.grid_view = C.CoverGrid(right, self, self.tile_w)
@@ -410,6 +411,7 @@ class LibraryApp(tk.Tk):
         qsb.pack(side="right", fill="y")
         self.qtree.pack(side="left", fill="x", expand=True)
         self.qtree.bind("<Double-1>", self._job_details)
+        self.qtree.bind("<Return>", self._job_details)
         TouchScroll(self.qtree)
 
         bottom = ttk.Frame(self, padding=(10, 6, 10, 8))

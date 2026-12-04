@@ -151,7 +151,8 @@ print("4. X marked 3 games; A → Favourite for all of them")
 app.focus_force(); pump(0.2)
 press("menu"); pump(0.2)
 titles = [t for t, _ in pad.menu.items]
-assert titles[:5] == ["Refresh", "Check-up…", "BIOS…", "Artwork…", "Settings…"], titles
+assert [t for t in titles if t != "Transfers"][:5] == ["Refresh", "Check-up…", "BIOS…", "Artwork…", "Settings…"], titles
+assert ("Transfers" in titles) == bool(app.q and app.q.snapshot()), titles     # only with transfers queued
 fav_f = [i for i, t in enumerate(titles) if t.endswith("Show: Favourites")][0]
 for _ in range(fav_f):
     press("down")

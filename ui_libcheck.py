@@ -63,6 +63,7 @@ class CheckupDialog(tk.Toplevel):
         sb.pack(side="right", fill="y")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.show())
         self.tree.bind("<Double-1>", lambda e: self.show_in_library())
+        self.tree.bind("<Return>", lambda e: self.show_in_library())        # A on a controller
 
         bf = ttk.Frame(panes)
         panes.add(bf, weight=1)
