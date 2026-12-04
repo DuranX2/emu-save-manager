@@ -41,6 +41,7 @@ KINDS = {
     "dolphin": "Dolphin (GameCube)",
     "emudeck": "EmuDeck BIOS folder",
     "games": "Games folder",          # sets MAME looks for beside the games (gamebios.py)
+    "rpcs3": "RPCS3 firmware",        # nothing copied: RPCS3 installs the PUP itself (File > Install Firmware)
 }
 
 
@@ -215,13 +216,16 @@ def find_targets(resolve=None) -> List[Target]:
         if g.is_dir():
             found.append(Target("dolphin", g, f"Dolphin GameCube folder {g}"))
 
+    # RPCS3: its firmware is installed (unpacked into dev_flash), not copied; shown with its version
+    found += rpcs3_targets(resolve, config, flat, appdata, emudeck_app)
+
     # games folders for the sets MAME wants beside the games (Game.com: Emulation/roms/gamecom)
     found += games_targets()
 
     # one target per folder; a RetroArch pointed at EmuDeck's bios folder is the EmuDeck target
     out, keys = [], {}
     for t in found:
-        k = (str(t.folder).lower().rstrip("\\/"), t.kind if t.kind in ("xemu", "dolphin", "games") else "files")
+        k = (str(t.folder).lower().rstrip("\\/"), t.kind if t.kind in ("xemu", "dolphin", "games", "rpcs3") else "files")
         if k in keys:
             prev = keys[k]
             if prev.kind == "emudeck" or t.kind == "emudeck":
@@ -230,6 +234,56 @@ def find_targets(resolve=None) -> List[Target]:
         keys[k] = t
         out.append(t)
     return out
+
+
+def rpcs3_roots(resolve=None, config=None, flat=None, appdata=None, emudeck_app=None) -> List[Path]:
+    """RPCS3's own folders (the one holding dev_flash and config.yml) on this device."""
+    resolve = resolve or (lambda emu: {})
+    config = config or Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+    flat = flat or HOME / ".var" / "app"
+    appdata = appdata or Path(os.environ.get("APPDATA", HOME / "AppData" / "Roaming"))
+    emudeck_app = emudeck_app or cs.emudeck_appdata() / "Emulators"
+    cands = []
+    saves = resolve("RPCS3").get("Saves")              # <root>/dev_hdd0/home/00000001/savedata
+    if saves:
+        cands.append(Path(saves).parents[3])
+    cands += [config / "rpcs3",                                       # AppImage, EmuDeck on the Deck
+              flat / "net.rpcs3.RPCS3" / "config" / "rpcs3",          # Flatpak
+              HOME / "emudeck" / "EmulationStation-DE" / "Emulators" / "RPCS3",   # EmuDeck on Windows
+              emudeck_app / "RPCS3", appdata / "rpcs3"]
+    out, seen = [], set()
+    for c in cands:
+        try:
+            real = os.path.normcase(os.path.realpath(c))
+        except OSError:
+            continue
+        if real in seen or not ((c / "dev_flash").is_dir() or (c / "config.yml").is_file()
+                                or (c / "GuiConfigs").is_dir()):
+            continue
+        seen.add(real)
+        out.append(c)
+    return out
+
+
+def rpcs3_firmware_version(root: Path) -> str:
+    """The firmware RPCS3 has installed, as RPCS3 reads it ('release:04.9300:...' -> '4.93'); '' if none."""
+    try:
+        text = (Path(root) / "dev_flash" / "vsh" / "etc" / "version.txt").read_text("ascii", "replace")
+    except OSError:
+        return ""
+    m = re.search(r":\s*0*(\d+)\.(\d\d)", text)
+    return f"{m.group(1)}.{m.group(2)}" if m else ""
+
+
+def rpcs3_targets(resolve=None, config=None, flat=None, appdata=None, emudeck_app=None) -> List[Target]:
+    return [Target("rpcs3", r, f"RPCS3 at {r}", {"firmware": rpcs3_firmware_version(r)})
+            for r in rpcs3_roots(resolve, config, flat, appdata, emudeck_app)]
+
+
+def newest_pup(entries):
+    """The vault's newest good PS3 system software, or None."""
+    pups = [e for e in entries if e.ident.system == biosdb.PS3 and e.ident.status == "identified"]
+    return max(pups, key=lambda e: biosdb.version_key((e.ident.extra or {}).get("version", "")), default=None)
 
 
 def games_targets(roots=None) -> List[Target]:
@@ -273,6 +327,8 @@ def plan(target: Target, entries) -> List[tuple]:
 
     def retroarch_files(folder: Path):
         for e in entries:
+            if e.ident.system == biosdb.PS3:
+                continue                                  # no RetroArch core; RPCS3's copy is ps3_files
             if "/" in e.sub and e.system != biosdb.UNKNOWN and e.ident.status in ("verified", "identified", "in-set",
                                                                                     "unverified"):
                 out.append((e, folder / e.sub))           # folder sets: dc/, Machines/, np2/ ...
@@ -301,9 +357,16 @@ def plan(target: Target, entries) -> List[tuple]:
             same = next((e for e in flashes if e.path.name.lower() == Path(flash_path).name.lower()), flashes[0])
             out.append((same, Path(flash_path)))
 
+    def ps3_files(folder: Path):
+        pup = newest_pup(entries)
+        if pup:
+            out.append((pup, folder / biosdb.PS3_PUP_NAME))
+
     k, f = target.kind, target.folder
     if k == "games":
         return _games_plan(target, entries)
+    if k == "rpcs3":
+        return []                          # RPCS3 unpacks the PUP itself; nothing is copied into it
     if k == "pcsx2":
         ps2_files(f)
     elif k == "duckstation":
@@ -320,6 +383,7 @@ def plan(target: Target, entries) -> List[tuple]:
         ps2_files(f)                       # PCSX2 reads the top of Emulation/bios
         retroarch_files(f)                 # RetroArch's system folder (includes PS1)
         xemu_files_into(f, {})             # EmuDeck's fixed xemu names
+        ps3_files(f)                       # Emulation/bios/PS3UPDAT.PUP, ready for RPCS3's Install Firmware
     # one source per destination (the first wins); a destination is never written twice
     seen, unique = set(), []
     for e, d in out:
@@ -541,6 +605,18 @@ def coverage(target: Target, entries) -> List[str]:
             else:
                 lack = [s.part_labels.get(p, p) for p in s.parts if p not in have]
                 notes.append(f"The vault has only part of the {s.label}: missing the {' and '.join(lack)}")
+    if k == "rpcs3":
+        have = target.extra.get("firmware", "")
+        pup = newest_pup(entries)
+        vault = (pup.ident.extra or {}).get("version", "") if pup else ""
+        how = "In RPCS3: File > Install Firmware, then pick PS3UPDAT.PUP (EmuDeck's BIOS folder has a copy)"
+        if not pup:
+            notes.append("No PS3 system software (PS3UPDAT.PUP) in the vault" +
+                         ("" if have else "; RPCS3 has no firmware installed"))
+        elif not have:
+            notes.append(f"No firmware installed yet; the vault has {vault}. {how}")
+        elif biosdb.version_key(have) < biosdb.version_key(vault):
+            notes.append(f"Firmware {have} installed; the vault has a newer one, {vault}. {how}")
     if k == "dolphin" and not any(e.system == biosdb.GC for e in entries):
         notes.append("No GameCube IPL (optional: Dolphin boots games without it)")
     if st["conflict"]:

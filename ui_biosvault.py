@@ -241,8 +241,12 @@ class BiosVaultDialog(tk.Toplevel):
                               tags=("note",))
         for t, st, notes in stats:
             total = st["present"] + st["missing"] + st["conflict"]
-            node = self.ttree.insert("", "end", text=t.name, open=True,
-                                     values=(f"{st['present']} of {total}",), tags=("emu",))
+            if t.kind == "rpcs3":                  # installed by RPCS3 itself: show its version
+                fw = t.extra.get("firmware")
+                shown = f"firmware {fw}" if fw else "no firmware"
+            else:
+                shown = f"{st['present']} of {total}"
+            node = self.ttree.insert("", "end", text=t.name, open=True, values=(shown,), tags=("emu",))
             self.ttree.insert(node, "end", text=str(t.folder), values=("",))
             for n_ in notes:
                 self.ttree.insert(node, "end", text="⚠ " + n_, values=("",), tags=("note",))

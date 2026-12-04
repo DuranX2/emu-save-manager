@@ -195,6 +195,13 @@ your own cloud drive; dump them from consoles you own.
   (`Emulation/roms/gamecom`, following links to SD cards; a card that isn't inserted is skipped).
   A `gamecom.zip` that already has the right contents is kept. The ROM Library's BIOS column shows
   it, checking out a Game.com game copies it in, and the zip isn't listed as a game.
+- **PS3 system software (RPCS3)**: `PS3UPDAT.PUP` is recognised by its header, as RPCS3 reads it
+  (its version, and whether the file is cut short or damaged), and is allowed in the vault although
+  it is about 200 MB. Sony publishes this file; the vault keeps your copy and syncs it like any other.
+  **Install** copies the newest version to EmuDeck's `Emulation/bios/PS3UPDAT.PUP`. RPCS3 unpacks
+  firmware itself, so nothing is copied into RPCS3's folder: the list shows **RPCS3 firmware** with
+  the version it has installed (from `dev_flash/vsh/etc/version.txt`), and when it has none, or an
+  older one than the vault's, says so - install it in RPCS3 with File > Install Firmware.
 - **Zips inside zips** (TOSEC packs such as the Neo Geo CD firmware) are opened, and each BIOS in
   them is placed under the name its core expects.
 - **Cloud**: "Sync vault with cloud" copies the vault both ways with `Emulator BIOS Vault` at the

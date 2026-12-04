@@ -124,8 +124,9 @@ g.canvas.focus_set(); g.set_selection(["gc/Metroid Prime (USA).rvz"]); pump(0.2)
 i0 = g.keys.index("gc/Metroid Prime (USA).rvz")
 g.canvas.event_generate("<Right>"); pump(0.2); assert g.sel == [g.keys[i0 + 1]]
 g.canvas.event_generate("<Down>"); pump(0.2); assert g.sel == [g.keys[i0 + 1 + g.cols]]
-g.set_selection(g.keys[:3]); pump(0.3)
-assert any("3 games selected" in w.cget("text") for w in app.details.inner.winfo_children() if isinstance(w, U.ttk.Label))
+g.set_selection(g.keys[:3]); pump(0.3)          # the panel waits 150 ms after the selection stops moving
+assert wait(lambda: any("3 games selected" in w.cget("text") for w in app.details.inner.winfo_children()
+                        if isinstance(w, U.ttk.Label)))
 print("3. arrow keys move the selection; several selected shows a summary: ok")
 # 4. search matches game information (genre)
 app.v_search.set("shooter"); pump(0.6)

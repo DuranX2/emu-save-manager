@@ -4,6 +4,9 @@ biosdb.py - identify emulator BIOS files by their contents (never by their name)
   * PS2      : the BIOS's own ROMDIR is parsed and its ROMVER entry read - version,
                region, build date - exactly as PCSX2 does (pcsx2/ps2/BiosTools.cpp).
                A ROMDIR that runs past the end of the file means a truncated dump.
+  * PS3      : the system software update (PS3UPDAT.PUP) by its header, as RPCS3 reads it
+               (rpcs3/Loader/PUP.cpp): magic, file table, expected size, and the version text in
+               entry 0x100.  Sony publishes this file; RPCS3 installs it with File > Install Firmware.
   * Xbox     : MCPX boot ROM by MD5, from xemu's documentation (good and known-bad dump).
   * everything RetroArch knows (PS1, Saturn, Dreamcast, GBA, DS, ...): MD5 against
                libretro's System.dat (biosdb_data.py), which also gives the file names
@@ -21,10 +24,14 @@ from typing import List, Optional, Tuple
 from biosdb_data import DB, SOURCE_VERSION  # noqa: F401  (SOURCE_VERSION shown in the UI)
 
 # Bump when identification rules change, so cached results are recomputed.
-RULES_VERSION = 3          # 3: diagnose() - reasons, unverified, fixable
+RULES_VERSION = 4          # 3: diagnose() - reasons, unverified, fixable; 4: PS3 firmware (PUP)
 
 PS1 = "Sony - PlayStation"
 PS2 = "Sony - PlayStation 2"
+PS3 = "Sony - PlayStation 3"
+PS3_PUP_NAME = "PS3UPDAT.PUP"
+PUP_MAGIC = b"SCEUF\x00\x00\x00"
+PUP_VERSION_ENTRY = 0x100
 XBOX = "Microsoft - Xbox"
 GC = "Nintendo - GameCube"
 UNKNOWN = "Unidentified"
@@ -65,6 +72,41 @@ class Identity:
 
 def md5_of(data: bytes) -> str:
     return hashlib.md5(data).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# PS3 system software (PS3UPDAT.PUP)
+# ---------------------------------------------------------------------------
+def ps3_pup(data: bytes) -> Optional[dict]:
+    """The PUP header as RPCS3 checks it -> {version, files, truncated, problem}; None if not a PUP.
+    Header: magic (8 bytes), then big-endian u64 package version, image version, file count,
+    header length, data length; then file entries of 32 bytes (id, offset, length, padding)."""
+    if len(data) < 0x30 or data[:8] != PUP_MAGIC:
+        return None
+    _pkg, _img, count, head_len, data_len = struct.unpack_from(">5Q", data, 8)
+    out = {"version": "", "files": count, "truncated": False, "problem": ""}
+    if not count or count > 4096 or 0x30 + count * 32 > len(data):
+        out["problem"] = "its file table is damaged"
+        return out
+    if len(data) < head_len + data_len:
+        out["truncated"] = True
+        out["percent"] = int(100 * len(data) / max(1, head_len + data_len))
+    for i in range(count):
+        eid, off, length = struct.unpack_from(">3Q", data, 0x30 + i * 32)
+        if off + length > len(data):
+            if not out["truncated"]:
+                out["problem"] = "a file inside it points past its end"
+            continue
+        if eid == PUP_VERSION_ENTRY and length <= 64:
+            out["version"] = data[off:off + length].split(b"\n")[0].decode("ascii", "replace").strip()
+    if not out["version"] and not out["truncated"] and not out["problem"]:
+        out["problem"] = "it has no version entry"
+    return out
+
+
+def version_key(v: str) -> tuple:
+    """'4.93' -> (4, 93): comparable firmware versions ('' sorts first)."""
+    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:2]) or (0,)
 
 
 # ---------------------------------------------------------------------------
@@ -133,6 +175,18 @@ def identify(data: bytes, filename: str = "", hint_system: str = "") -> Identity
                         "side-file", h, size)
     if low in PS2_DVD_ROMS and hint_system == PS2 and size <= 0x1000000:
         return Identity(PS2, "PS2 DVD player ROM", "side-file", h, size)
+
+    if data[:8] == PUP_MAGIC:
+        pup = ps3_pup(data)
+        ver = pup["version"]
+        label = f"PS3 system software {ver}".rstrip() if ver else "PS3 system software"
+        if pup["truncated"]:
+            return Identity(PS3, label + f" - truncated, {pup['percent']}% of the file", "damaged", h, size,
+                            extra=pup)
+        if pup["problem"]:
+            return Identity(PS3, label + f" - {pup['problem']}", "damaged", h, size, extra=pup)
+        return Identity(PS3, label + " (RPCS3 installs it: File > Install Firmware)", "identified", h, size,
+                        (PS3_PUP_NAME,), extra=pup)
 
     if size in (0x200000, 0x400000, 0x800000) or low.endswith((".bin", ".rom", ".rom0")):
         info = ps2_romver(data)

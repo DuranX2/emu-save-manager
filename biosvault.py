@@ -40,6 +40,7 @@ CACHE_FILE = APP_DIR / "bios_vault_cache.json"
 CLOUD_FOLDER = "Emulator BIOS Vault"
 CACHE_TAG = f"r{biosdb.RULES_VERSION}-{biosdb.SOURCE_VERSION}-g1-l1"     # g: gamebios rules
 MAX_FILE = 64 * 1024 * 1024            # no BIOS is this big; keeps disc images etc. out
+MAX_PUP = 1024 * 1024 * 1024           # ...except the PS3 system software (about 200 MB)
 SKIP_NAMES = {"desktop.ini", "thumbs.db", ".ds_store", "bios list.csv", "readme.txt"}
 SKIP_EXTS = (".txt", ".md", ".csv", ".lnk", ".url", ".exe", ".dll", ".7z", ".rar")
 
@@ -158,7 +159,7 @@ def scan(vault: Path) -> List[VaultEntry]:
                     continue
                 ident = identify(data, f, system)
                 c = {k: getattr(ident, k) for k in ("system", "label", "status", "md5", "size",
-                                                      "names", "region")}
+                                                      "names", "region", "extra")}
                 c["names"] = list(c["names"])
                 ident = biosdb.Identity(**dict(c, names=tuple(c["names"])))
             fresh[key] = dict(c, names=list(c["names"]))
@@ -251,7 +252,7 @@ def _is_set(rel: str) -> bool:
 
 
 def _systems():
-    return {v[0] for v in biosdb.DB.values()} | {biosdb.PS2, biosdb.XBOX, biosdb.GC} | set(gamebios.BY_SYSTEM)
+    return {v[0] for v in biosdb.DB.values()} | {biosdb.PS2, biosdb.PS3, biosdb.XBOX, biosdb.GC} | set(gamebios.BY_SYSTEM)
 
 
 def _iter_file(p: Path, rel: str):
@@ -285,11 +286,19 @@ def _iter_file(p: Path, rel: str):
                 except OSError:
                     pass
         return
-    if size <= MAX_FILE:
+    if size <= MAX_FILE or (low.endswith(".pup") and size <= MAX_PUP and _is_pup(p)):
         try:
             yield p.name, rel, p.read_bytes()
         except OSError:
             return
+
+
+def _is_pup(p: Path) -> bool:
+    try:
+        with open(p, "rb") as f:
+            return f.read(8) == biosdb.PUP_MAGIC
+    except OSError:
+        return False
 
 
 def _zip_members(z: zipfile.ZipFile, depth: int = 0):
