@@ -53,7 +53,7 @@ INTERVALS = (5, 10, 15, 30, 60, 120)
 # "dolphin" on Linux is KDE's file manager, so only "dolphin-emu*" counts there.
 EMULATOR_PREFIXES = ("pcsx2", "duckstation", "retroarch", "xemu", "dolphin-emu",
                      "yuzu", "azahar", "melonds", "ppsspp", "rpcs3", "xenia",
-                     "cemu", "primehack")
+                     "cemu", "primehack", "ryujinx")
 WINDOWS_EXTRA = ("dolphin.exe",)
 
 

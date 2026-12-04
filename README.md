@@ -8,7 +8,7 @@ Keep all `.py` files in this folder together and run:
 
 | File | Purpose |
 |---|---|
-| `emu_save_manager.py` | Main window: backup / restore for PCSX2, Xemu, DuckStation, Dolphin, RetroArch, Yuzu, Azahar, melonDS, PPSSPP, RPCS3, Xenia, PrimeHack, Cemu, custom |
+| `emu_save_manager.py` | Main window: backup / restore for PCSX2, Xemu, DuckStation, Dolphin, RetroArch, Yuzu, Ryujinx, Azahar, melonDS, PPSSPP, RPCS3, Xenia, PrimeHack, Cemu, custom |
 | `ps2mc.py` | PS2 memory card engine (FAT, ECC, .psu) - no GUI, reusable |
 | `ps2folder.py` | PCSX2 *folder* memory card engine (same interface as `ps2mc`) - no GUI |
 | `ui_ps2cards.py` | PS2 Card Manager window |
@@ -74,7 +74,10 @@ Install the app on both (Windows: `EmuSaveManager-Setup.exe`; Steam Deck: see *B
 
 Supported emulators and the EmuDeck cloud folders they sync to: PCSX2 (`pcsx2/saves`, `pcsx2/states`),
 DuckStation (`duckstation/…`), Dolphin (`dolphin/GC`, `dolphin/Wii`, `dolphin/states`), RetroArch
-(`retroarch/…`), Xemu (`xemu`, off by default), Yuzu (`yuzu/saves`, `yuzu/profiles`), Azahar
+(`retroarch/…`), Xemu (`xemu`, off by default), Yuzu (`yuzu/saves`, `yuzu/profiles`), Ryujinx / Ryubing
+(`ryujinx/saves`, `ryujinx/saveMeta`, `ryujinx/system_saves` - the last holds the index of which numbered
+save folder is which game, so the three sync together; EmuDeck's `ryujinx/system` link holds the keys and is
+never synced as saves), Azahar
 (`azahar/saves` = its SD card folder, `azahar/states`), melonDS (`melonds/…`), PPSSPP (`ppsspp/saves`,
 `ppsspp/states`), RPCS3 (`rpcs3/saves`, `rpcs3/trophy`), Xenia (`xenia/saves`, its content folder
 without DLC, title updates and installed games), PrimeHack (`primehack/GC`, `primehack/Wii`,

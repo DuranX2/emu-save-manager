@@ -49,7 +49,7 @@ def pretty(name: str) -> str:
     n = name.lower()
     for key, label in (("pcsx2", "PCSX2"), ("duckstation", "DuckStation"), ("retroarch", "RetroArch"),
                        ("xemu", "xemu"), ("primehack", "PrimeHack"), ("dolphin", "Dolphin"),
-                       ("cemu", "Cemu"), ("yuzu", "Yuzu"), ("azahar", "Azahar"),
+                       ("cemu", "Cemu"), ("yuzu", "Yuzu"), ("ryujinx", "Ryujinx"), ("azahar", "Azahar"),
                        ("melonds", "melonDS"), ("ppsspp", "PPSSPP"), ("rpcs3", "RPCS3"),
                        ("xenia", "Xenia"), ("es-de", "ES-DE"),
                        ("emulationstatio", "ES-DE")):
