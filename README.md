@@ -202,6 +202,14 @@ your own cloud drive; dump them from consoles you own.
   firmware itself, so nothing is copied into RPCS3's folder: the list shows **RPCS3 firmware** with
   the version it has installed (from `dev_flash/vsh/etc/version.txt`), and when it has none, or an
   older one than the vault's, says so - install it in RPCS3 with File > Install Firmware.
+- **Switch (Ryujinx / Ryubing)**: firmware from your own console is kept as the folder of `.nca`
+  files it came in (`Nintendo - Switch/<folder name>/`) or as the zip, whole; **Install** copies it to
+  EmuDeck's `Emulation/bios/ryujinx/firmware/`, and you install it in Ryujinx with Tools > Install
+  Firmware (from a folder or a zip). Your console's `prod.keys` / `title.keys` are copied between the
+  vault and your devices only when you turn on **Include Switch keys** (off by default): to
+  `Emulation/bios/ryujinx/keys/` and Ryujinx's own `system/` folder. The app identifies them by name
+  only and never opens, shows or logs what is in them, and it never looks for or downloads keys or
+  firmware. The list shows **Ryujinx** with whether it has keys and firmware installed, and what's missing.
 - **Zips inside zips** (TOSEC packs such as the Neo Geo CD firmware) are opened, and each BIOS in
   them is placed under the name its core expects.
 - **Cloud**: "Sync vault with cloud" copies the vault both ways with `Emulator BIOS Vault` at the

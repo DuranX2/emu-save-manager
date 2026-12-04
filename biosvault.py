@@ -177,6 +177,12 @@ def scan(vault: Path) -> List[VaultEntry]:
 def identify(data: bytes, name: str, hint_system: str = "") -> biosdb.Identity:
     """libretro's list first; then the sets MAME wants beside the games (Game.com); then a zip
     that holds BIOS files ('packed': Organise unpacks it)."""
+    if name.lower().endswith(".zip") and data[:4] == b"PK\x03\x04":
+        n = firmware_zip_count(data)
+        if n:
+            return biosdb.Identity(biosdb.SWITCH, f"Switch firmware ({n} files in a zip; Ryujinx installs it "
+                                                  f"from the zip)", "identified", biosdb.md5_of(data), len(data),
+                                   (), extra={"firmware": "zip"})
     ident = biosdb.identify(data, name, hint_system)
     if ident.status == "unknown":
         g = gamebios.identify(name, data)
@@ -237,7 +243,10 @@ def _iter_sources(paths):
                 dirs[:] = [d for d in dirs if not d.startswith(".")]
                 for f in files:
                     fp = Path(root) / f
-                    yield from _iter_file(fp, fp.relative_to(p).as_posix())
+                    rel = fp.relative_to(p).as_posix()
+                    if f.lower().endswith(".nca") and "/" not in rel:
+                        rel = f"{p.name}/{rel}"          # a firmware folder keeps its name (its version)
+                    yield from _iter_file(fp, rel)
         elif p.is_file():
             yield from _iter_file(p, p.name)
 
@@ -252,7 +261,8 @@ def _is_set(rel: str) -> bool:
 
 
 def _systems():
-    return {v[0] for v in biosdb.DB.values()} | {biosdb.PS2, biosdb.PS3, biosdb.XBOX, biosdb.GC} | set(gamebios.BY_SYSTEM)
+    return ({v[0] for v in biosdb.DB.values()} | {biosdb.PS2, biosdb.PS3, biosdb.SWITCH, biosdb.XBOX, biosdb.GC}
+            | set(gamebios.BY_SYSTEM))
 
 
 def _iter_file(p: Path, rel: str):
@@ -263,6 +273,12 @@ def _iter_file(p: Path, rel: str):
     try:
         size = p.stat().st_size
     except OSError:
+        return
+    if low.endswith(".zip") and size <= MAX_PUP and _is_firmware_zip(p):
+        try:
+            yield p.name, rel, p.read_bytes()           # Switch firmware: kept whole, never unpacked
+        except OSError:
+            pass
         return
     if low.endswith(".zip") and size < 512 * 1024 * 1024:
         try:
@@ -286,11 +302,44 @@ def _iter_file(p: Path, rel: str):
                 except OSError:
                     pass
         return
-    if size <= MAX_FILE or (low.endswith(".pup") and size <= MAX_PUP and _is_pup(p)):
+    if size <= MAX_FILE or (size <= MAX_PUP and ((low.endswith(".pup") and _is_pup(p)) or low.endswith(".nca"))):
         try:
             yield p.name, rel, p.read_bytes()
         except OSError:
             return
+
+
+def _is_firmware_zip(p) -> bool:
+    """A zip of Switch firmware: nothing in it but .nca files (at least a few)."""
+    try:
+        with zipfile.ZipFile(p) as z:
+            names = [i.filename for i in z.infolist() if not i.is_dir()]
+    except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, ValueError):
+        return False
+    return len(names) >= 3 and all(n.lower().endswith(".nca") for n in names)
+
+
+def firmware_zip_count(data: bytes) -> int:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            names = [i.filename for i in z.infolist() if not i.is_dir()]
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, ValueError):
+        return 0
+    return len(names) if len(names) >= 3 and all(n.lower().endswith(".nca") for n in names) else 0
+
+
+def switch_keys_on(cfg: dict = None) -> bool:
+    """The user's choice (BIOS Vault > Include Switch keys): copy prod.keys / title.keys. Off by default."""
+    if cfg is None:
+        try:
+            cfg = json.loads((Path.home() / ".emu_save_manager" / "config.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cfg = {}
+    return bool((cfg.get("bios_vault") or {}).get("switch_keys", False))
+
+
+def is_key(ident) -> bool:
+    return bool((ident.extra or {}).get("keys"))
 
 
 def _is_pup(p: Path) -> bool:
@@ -333,20 +382,28 @@ def _target_rel(name: str, rel: str, ident: biosdb.Identity, known_systems) -> s
         if part in known_systems or part == ident.system:
             sys_name = ident.system if ident.system != biosdb.UNKNOWN else part
             return "/".join([sys_name] + parts[i + 1:])
+    if (ident.extra or {}).get("firmware") is True:      # .nca: keep the folder it came in
+        return f"{biosdb.SWITCH}/{parts[-2] if len(parts) >= 2 else 'Firmware'}/{name}"
     if ident.names and "/" in ident.names[0] and ident.system != biosdb.PS2:
         return f"{ident.system}/{ident.names[0]}"    # e.g. dc/dc_boot.bin
     return f"{ident.system}/{name}"
 
 
-def add(vault: Path, paths, log=print) -> dict:
+def add(vault: Path, paths, log=print, include_keys: bool = None) -> dict:
     """Copy files into the vault.  Identical files are stored once; a different file with
-    a taken name gets ' (2)' etc.  Returns counts."""
+    a taken name gets ' (2)' etc.  Switch keys only when the user turned that on.  Returns counts."""
+    if include_keys is None:
+        include_keys = switch_keys_on()
     vault.mkdir(parents=True, exist_ok=True)
     have = {e.ident.md5: e.rel for e in scan(vault)}
     known_systems = _systems()
     counts = {"added": 0, "duplicate": 0, "skipped": 0}
     for name, rel, data in _iter_sources(paths):
         ident = identify(data, name)
+        if is_key(ident) and not include_keys:
+            counts["skipped"] += 1
+            log(f"Skipped {name}: Switch keys are only added when \"Include Switch keys\" is on")
+            continue
         in_set = _is_set(rel)
         if ident.status == "unknown" and not in_set and not any(p in known_systems for p in rel.split("/")[:-1]):
             if not name.lower().endswith((".bin", ".rom", ".img", ".bios", ".sms", ".gg", ".pce",

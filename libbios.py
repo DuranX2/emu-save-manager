@@ -18,6 +18,8 @@ NEEDS = {
     "psx": ((biosdb.PS1,), "required", "DuckStation and most PlayStation cores need it"),
     "ps2": ((biosdb.PS2,), "required", "PCSX2 needs it"),
     "xbox": ((biosdb.XBOX,), "required", "xemu needs the MCPX boot ROM and a flash BIOS"),
+    "switch": ((biosdb.SWITCH,), "required", "Ryujinx needs your console's prod.keys and its firmware, "
+                                              "installed in Ryujinx: Tools > Install Firmware"),
     "ps3": ((biosdb.PS3,), "required", "RPCS3 needs the PS3 system software (PS3UPDAT.PUP), installed once in "
                                         "RPCS3: File > Install Firmware"),
     "segacd": (("Sega - Mega CD - Sega CD",), "required", "Sega CD games need it"),

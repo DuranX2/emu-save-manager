@@ -140,6 +140,12 @@ class BiosVaultDialog(tk.Toplevel):
                         variable=self.v_sync, command=self._save_opts).pack(side="left")
         ttk.Checkbutton(opts, text="Install new BIOS files into emulators automatically",
                         variable=self.v_auto, command=self._save_opts).pack(side="left", padx=16)
+        self.v_keys = tk.BooleanVar(value=bool(self.vcfg.get("switch_keys", False)))
+        opts2 = ttk.Frame(self, padding=(10, 0))        # its own row: fits the Deck's 1280 px
+        opts2.pack(fill="x")
+        ttk.Checkbutton(opts2, text="Include Switch keys: copy your own console's prod.keys / title.keys between "
+                                    "the vault and this device (never opened or shown)",
+                        variable=self.v_keys, command=self._save_opts).pack(side="left")
         ttk.Label(self, text="Only your own files: the vault never downloads BIOS files from anywhere "
                              "except your own cloud drive (the cloud folder above). Files are "
                              "identified by content; unknown or damaged files are kept but never installed. "
@@ -164,6 +170,7 @@ class BiosVaultDialog(tk.Toplevel):
     def _save_opts(self):
         self.vcfg["sync"] = self.v_sync.get()
         self.vcfg["auto_install"] = self.v_auto.get()
+        self.vcfg["switch_keys"] = self.v_keys.get()
         self.app.save_cfg()
 
     def _run(self, func, then_refresh=True):
@@ -244,6 +251,9 @@ class BiosVaultDialog(tk.Toplevel):
             if t.kind == "rpcs3":                  # installed by RPCS3 itself: show its version
                 fw = t.extra.get("firmware")
                 shown = f"firmware {fw}" if fw else "no firmware"
+            elif t.kind == "ryujinx":
+                shown = ("keys ✔" if t.extra.get("keys") else "no keys") + " · " + \
+                        ("firmware ✔" if t.extra.get("firmware") else "no firmware")
             else:
                 shown = f"{st['present']} of {total}"
             node = self.ttree.insert("", "end", text=t.name, open=True, values=(shown,), tags=("emu",))

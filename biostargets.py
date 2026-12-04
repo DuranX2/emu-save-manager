@@ -42,6 +42,7 @@ KINDS = {
     "emudeck": "EmuDeck BIOS folder",
     "games": "Games folder",          # sets MAME looks for beside the games (gamebios.py)
     "rpcs3": "RPCS3 firmware",        # nothing copied: RPCS3 installs the PUP itself (File > Install Firmware)
+    "ryujinx": "Ryujinx",             # keys into its system folder (when on); firmware is installed in Ryujinx
 }
 
 
@@ -218,6 +219,8 @@ def find_targets(resolve=None) -> List[Target]:
 
     # RPCS3: its firmware is installed (unpacked into dev_flash), not copied; shown with its version
     found += rpcs3_targets(resolve, config, flat, appdata, emudeck_app)
+    # Ryujinx (Ryubing): keys into <root>/system when the user turned that on; firmware status shown
+    found += ryujinx_targets(config, flat, appdata)
 
     # games folders for the sets MAME wants beside the games (Game.com: Emulation/roms/gamecom)
     found += games_targets()
@@ -225,7 +228,7 @@ def find_targets(resolve=None) -> List[Target]:
     # one target per folder; a RetroArch pointed at EmuDeck's bios folder is the EmuDeck target
     out, keys = [], {}
     for t in found:
-        k = (str(t.folder).lower().rstrip("\\/"), t.kind if t.kind in ("xemu", "dolphin", "games", "rpcs3") else "files")
+        k = (str(t.folder).lower().rstrip("\\/"), t.kind if t.kind in ("xemu", "dolphin", "games", "rpcs3", "ryujinx") else "files")
         if k in keys:
             prev = keys[k]
             if prev.kind == "emudeck" or t.kind == "emudeck":
@@ -280,6 +283,70 @@ def rpcs3_targets(resolve=None, config=None, flat=None, appdata=None, emudeck_ap
             for r in rpcs3_roots(resolve, config, flat, appdata, emudeck_app)]
 
 
+def ryujinx_roots(config=None, flat=None, appdata=None) -> List[Path]:
+    """Ryujinx's (Ryubing's) data folders: system/ (keys), bis/ (firmware, saves), Config.json."""
+    config = config or Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+    flat = flat or HOME / ".var" / "app"
+    appdata = appdata or Path(os.environ.get("APPDATA", HOME / "AppData" / "Roaming"))
+    cands = [config / "Ryujinx",                                            # Linux, EmuDeck on the Deck
+             flat / "org.ryujinx.Ryujinx" / "config" / "Ryujinx",           # Flatpak
+             HOME / "emudeck" / "EmulationStation-DE" / "Emulators" / "Ryujinx" / "portable",  # EmuDeck, Windows
+             appdata / "Ryujinx"]
+    out, seen = [], set()
+    for c in cands:
+        try:
+            real = os.path.normcase(os.path.realpath(c))
+        except OSError:
+            continue
+        if real in seen or not ((c / "system").is_dir() or (c / "bis").is_dir() or (c / "Config.json").is_file()):
+            continue
+        seen.add(real)
+        out.append(c)
+    return out
+
+
+def ryujinx_state(root: Path) -> dict:
+    """{'keys': prod.keys present, 'firmware': number of installed firmware files}.
+    The keys file is only checked for, never read."""
+    reg = Path(root) / "bis" / "system" / "Contents" / "registered"
+    try:
+        fw = sum(1 for x in reg.iterdir() if x.name.lower().endswith(".nca"))
+    except OSError:
+        fw = 0
+    return {"keys": (Path(root) / "system" / "prod.keys").is_file(), "firmware": fw}
+
+
+def ryujinx_targets(config=None, flat=None, appdata=None) -> List[Target]:
+    return [Target("ryujinx", r, f"Ryujinx at {r}", ryujinx_state(r)) for r in ryujinx_roots(config, flat, appdata)]
+
+
+def keys_on() -> bool:
+    import biosvault
+    return biosvault.switch_keys_on()
+
+
+def switch_keys(entries):
+    """The vault's Switch keys files (only when the user turned that on)."""
+    if not keys_on():
+        return []
+    return [e for e in entries if e.ident.system == biosdb.SWITCH and (e.ident.extra or {}).get("keys")
+            and e.ident.status == "identified"]
+
+
+def switch_firmware(entries) -> Dict[str, list]:
+    """{name: [entries]}: each firmware folder (its .nca files) or zip in the vault."""
+    out: Dict[str, list] = {}
+    for e in entries:
+        if e.ident.system != biosdb.SWITCH:
+            continue
+        fw = (e.ident.extra or {}).get("firmware")
+        if fw == "zip":
+            out[e.path.name] = [e]
+        elif fw and "/" in e.sub:
+            out.setdefault(e.sub.split("/", 1)[0], []).append(e)
+    return out
+
+
 def newest_pup(entries):
     """The vault's newest good PS3 system software, or None."""
     pups = [e for e in entries if e.ident.system == biosdb.PS3 and e.ident.status == "identified"]
@@ -327,8 +394,8 @@ def plan(target: Target, entries) -> List[tuple]:
 
     def retroarch_files(folder: Path):
         for e in entries:
-            if e.ident.system == biosdb.PS3:
-                continue                                  # no RetroArch core; RPCS3's copy is ps3_files
+            if e.ident.system in (biosdb.PS3, biosdb.SWITCH):
+                continue                                  # no RetroArch core: ps3_files / switch_files
             if "/" in e.sub and e.system != biosdb.UNKNOWN and e.ident.status in ("verified", "identified", "in-set",
                                                                                     "unverified"):
                 out.append((e, folder / e.sub))           # folder sets: dc/, Machines/, np2/ ...
@@ -357,6 +424,18 @@ def plan(target: Target, entries) -> List[tuple]:
             same = next((e for e in flashes if e.path.name.lower() == Path(flash_path).name.lower()), flashes[0])
             out.append((same, Path(flash_path)))
 
+    def switch_files(folder: Path):
+        """EmuDeck's Emulation/bios/ryujinx: keys/ (as EmuDeck documents) and firmware/<name>/ to
+        install from. Only where Ryujinx is set up (the folder exists)."""
+        if not (folder / "ryujinx").is_dir():
+            return
+        for e in switch_keys(entries):
+            out.append((e, folder / "ryujinx" / "keys" / e.ident.names[0]))
+        for name, files in switch_firmware(entries).items():
+            for e in files:
+                rel = e.path.name if (e.ident.extra or {}).get("firmware") == "zip" else e.sub
+                out.append((e, folder / "ryujinx" / "firmware" / rel))
+
     def ps3_files(folder: Path):
         pup = newest_pup(entries)
         if pup:
@@ -367,6 +446,10 @@ def plan(target: Target, entries) -> List[tuple]:
         return _games_plan(target, entries)
     if k == "rpcs3":
         return []                          # RPCS3 unpacks the PUP itself; nothing is copied into it
+    if k == "ryujinx":
+        for e in switch_keys(entries):     # Ryujinx reads its keys from <root>/system
+            out.append((e, f / "system" / e.ident.names[0]))
+        return out
     if k == "pcsx2":
         ps2_files(f)
     elif k == "duckstation":
@@ -384,6 +467,7 @@ def plan(target: Target, entries) -> List[tuple]:
         retroarch_files(f)                 # RetroArch's system folder (includes PS1)
         xemu_files_into(f, {})             # EmuDeck's fixed xemu names
         ps3_files(f)                       # Emulation/bios/PS3UPDAT.PUP, ready for RPCS3's Install Firmware
+        switch_files(f)                    # Emulation/bios/ryujinx/keys and firmware/
     # one source per destination (the first wins); a destination is never written twice
     seen, unique = set(), []
     for e, d in out:
@@ -617,6 +701,19 @@ def coverage(target: Target, entries) -> List[str]:
             notes.append(f"No firmware installed yet; the vault has {vault}. {how}")
         elif biosdb.version_key(have) < biosdb.version_key(vault):
             notes.append(f"Firmware {have} installed; the vault has a newer one, {vault}. {how}")
+    if k == "ryujinx":
+        st_ = target.extra
+        fws = switch_firmware(entries)
+        if not st_.get("keys"):
+            if not keys_on():
+                notes.append("No prod.keys installed. To have the vault copy your own console's keys, turn on "
+                             "\"Include Switch keys\"")
+            elif not switch_keys(entries):
+                notes.append("No prod.keys installed, and none in the vault (add your own console's)")
+        if not st_.get("firmware"):
+            where = (f" (the vault has {', '.join(sorted(fws))}; Install puts it in Emulation/bios/ryujinx/firmware)"
+                     if fws else "; the vault has none - add your own console's dump")
+            notes.append("No firmware installed. In Ryujinx: Tools > Install Firmware, from a folder or a zip" + where)
     if k == "dolphin" and not any(e.system == biosdb.GC for e in entries):
         notes.append("No GameCube IPL (optional: Dolphin boots games without it)")
     if st["conflict"]:

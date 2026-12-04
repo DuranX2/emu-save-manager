@@ -7,6 +7,10 @@ biosdb.py - identify emulator BIOS files by their contents (never by their name)
   * PS3      : the system software update (PS3UPDAT.PUP) by its header, as RPCS3 reads it
                (rpcs3/Loader/PUP.cpp): magic, file table, expected size, and the version text in
                entry 0x100.  Sony publishes this file; RPCS3 installs it with File > Install Firmware.
+  * Switch   : prod.keys / title.keys by NAME ONLY - their contents are never parsed or shown (they
+               are the user's own console's keys; the app only copies them, and only when the user
+               turns that on).  Firmware .nca files can't be identified without those keys, so
+               they're kept as the folder (or zip) they came in.
   * Xbox     : MCPX boot ROM by MD5, from xemu's documentation (good and known-bad dump).
   * everything RetroArch knows (PS1, Saturn, Dreamcast, GBA, DS, ...): MD5 against
                libretro's System.dat (biosdb_data.py), which also gives the file names
@@ -24,7 +28,7 @@ from typing import List, Optional, Tuple
 from biosdb_data import DB, SOURCE_VERSION  # noqa: F401  (SOURCE_VERSION shown in the UI)
 
 # Bump when identification rules change, so cached results are recomputed.
-RULES_VERSION = 4          # 3: diagnose() - reasons, unverified, fixable; 4: PS3 firmware (PUP)
+RULES_VERSION = 5          # 3: diagnose() - reasons, unverified, fixable; 4: PS3 firmware (PUP); 5: Switch
 
 PS1 = "Sony - PlayStation"
 PS2 = "Sony - PlayStation 2"
@@ -32,6 +36,8 @@ PS3 = "Sony - PlayStation 3"
 PS3_PUP_NAME = "PS3UPDAT.PUP"
 PUP_MAGIC = b"SCEUF\x00\x00\x00"
 PUP_VERSION_ENTRY = 0x100
+SWITCH = "Nintendo - Switch"
+SWITCH_KEY_NAMES = ("prod.keys", "title.keys")
 XBOX = "Microsoft - Xbox"
 GC = "Nintendo - GameCube"
 UNKNOWN = "Unidentified"
@@ -175,6 +181,14 @@ def identify(data: bytes, filename: str = "", hint_system: str = "") -> Identity
                         "side-file", h, size)
     if low in PS2_DVD_ROMS and hint_system == PS2 and size <= 0x1000000:
         return Identity(PS2, "PS2 DVD player ROM", "side-file", h, size)
+
+    if low in SWITCH_KEY_NAMES and size <= 1024 * 1024:
+        # never opened: identified by name, compared by hash only
+        return Identity(SWITCH, f"Switch keys ({low}) from your own console", "identified", h, size, (low,),
+                        extra={"keys": True})
+    if low.endswith(".nca"):
+        return Identity(SWITCH, "Switch firmware file (kept with its folder)", "in-set", h, size,
+                        extra={"firmware": True})
 
     if data[:8] == PUP_MAGIC:
         pup = ps3_pup(data)
