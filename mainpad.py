@@ -8,14 +8,19 @@ main window the same: no extra packages, the same XInput / joystick backends.
   A              emulators: go to the saves · saves: back up the selected · backups: restore
   B              back to the emulators list
   X              saves: add or remove the current save from the selection
-  Y (menu)       an action menu: sync, back up, restore, Save History, Cloud Sync, the managers …
+  Y (menu)       an action menu: sync, back up, restore, Save History, Cloud Sync, the managers …,
+                 and "Saves and backups" for the window's other buttons (Locations, delete / export /
+                 import a backup, the backup folder, custom emulators)
   LB / RB        previous / next emulator, from anywhere
   View           group saves by game on / off
   Right stick    scroll the focused list, text or covers up / down (in any of the app's windows)
 
 The app's other windows and questions (backup note, "Restore … Continue?") work too: the
-D-pad moves between their buttons and fields, A presses, B cancels. A window with its own
-controller handling (the console-style views) is left to that handling.
+D-pad moves between their buttons and fields, A presses, B cancels; Left / Right change a
+dropdown's or number box's value; in Tk's file and folder pickers the D-pad moves through the
+list and LB / RB move on to the other fields. A question box works even when the window system
+hasn't given it the keyboard focus (Steam Deck Game Mode). A window with its own controller
+handling (the console-style views) is left to that handling.
 """
 from __future__ import annotations
 
@@ -40,11 +45,22 @@ class AppPad(gamepad.Navigator):
 
 def focus_path(app) -> str:
     """The Tk path of the focused window in this app ('' if none). Works for Tk's own question
-    boxes too, which aren't Python widgets."""
+    boxes too, which aren't Python widgets.
+    A question box or other modal window doesn't always get the keyboard focus from the window
+    system (Steam Deck Game Mode, or no window manager at all): Tk then reports no focus, and the
+    controller did nothing until the box went away. A window that holds the grab is modal and in
+    front, so it counts as focused, at the widget Tk last focused in it."""
     try:
-        return str(app.tk.call("focus"))
+        f = str(app.tk.call("focus"))
+        if f:
+            return f
+        grab = str(app.tk.eval("grab current"))         # eval: a plain string, not a Tcl object
+        if grab:
+            top = str(app.tk.call("winfo", "toplevel", grab))
+            return str(app.tk.call("focus", "-lastfor", top)) or top
     except tk.TclError:
-        return ""
+        pass
+    return ""
 
 
 def focus_window(app):
@@ -282,6 +298,7 @@ class MainPad(PadBase):
         a = self.app
         emu = a.current or "this emulator"
         items = [("Sync now (both ways)", self.sync_now),
+                 ("Refresh", getattr(a, "refresh_all", None)),
                  (f"Back up all {emu} saves", a.backup_all),
                  ("Back up the selected saves", a.backup_selected),
                  ("Restore the selected backup", a.restore_selected),
@@ -298,6 +315,19 @@ class MainPad(PadBase):
                  ("ROM Library…", getattr(a, "open_library", None)),
                  ("BIOS Vault…", a.open_bios_vault),
                  ("Check for updates…", getattr(a, "open_updates", None))]
+        # the main window's other buttons, so the controller reaches all of them
+        more = [("Locations…", getattr(a, "edit_locations", None)),
+                ("Open the save folder", getattr(a, "open_save_folder", None)),
+                ("Delete the selected backup", getattr(a, "delete_selected", None)),
+                ("Export a copy of the selected backup…", getattr(a, "export_selected", None)),
+                ("Import a backup…", getattr(a, "import_backup", None)),
+                ("Change the backup folder…", getattr(a, "change_backup_dir", None)),
+                ("Open the backup folder", getattr(a, "open_backup_dir", None)),
+                ("Add a custom emulator…", getattr(a, "add_custom", None)),
+                ("Remove the selected custom emulator", getattr(a, "remove_custom", None))]
+        more = [(t, f) for t, f in more if f is not None]
+        if more:
+            items.insert(5, ("Saves and backups", more))
         return [(t, f) for t, f in items if f is not None]
 
     def sync_now(self):
@@ -406,9 +436,37 @@ FOCUSABLE = {"Button", "TButton", "Checkbutton", "TCheckbutton", "Radiobutton", 
 PRESSABLE = {"Button", "TButton", "Checkbutton", "TCheckbutton", "Radiobutton", "TRadiobutton"}
 
 
+ARROWS = {"up": "<<PrevLine>>", "down": "<<NextLine>>", "left": "<<PrevChar>>", "right": "<<NextChar>>"}
+
+
+def _step_value(app, f: str, cls: str, step: int) -> bool:
+    """Left/Right on a dropdown or a number box: the previous / next value. True if handled."""
+    call = app.tk.call
+    if cls == "TCombobox":
+        values = [str(v) for v in app.tk.splitlist(call(f, "cget", "-values"))]
+        if not values or str(call(f, "cget", "-state")) == "disabled":
+            return True
+        cur = str(call(f, "get"))
+        i = values.index(cur) if cur in values else (-1 if step > 0 else len(values))
+        new = values[max(0, min(len(values) - 1, i + step))]
+        if new != cur:
+            call(f, "set", new)
+            call("event", "generate", f, "<<ComboboxSelected>>")
+        return True
+    if cls == "TSpinbox":
+        call("ttk::spinbox::Spin", f, step)
+        return True
+    if cls == "Spinbox":
+        call(f, "invoke", "buttonup" if step > 0 else "buttondown")
+        return True
+    return False
+
+
 def dialog_action(app, top: str, action: str):
     """In another window or question: D-pad moves between its buttons and fields, A presses,
-    B cancels. Paths are used throughout (Tk's question boxes aren't Python widgets)."""
+    B cancels; Left/Right change a dropdown's or number box's value; lists that handle the arrow
+    keys themselves (Tk's file and folder lists) get them, and LB/RB move on from there.
+    Paths are used throughout (Tk's question boxes aren't Python widgets)."""
     call = app.tk.call
     f = focus_path(app)
     try:
@@ -420,8 +478,15 @@ def dialog_action(app, top: str, action: str):
             if action in ("up", "down", "left", "right", "prev", "next"):
                 return
         cls = str(call("winfo", "class", f))
+        # Tk's file / folder lists move on the virtual line / char events (sent straight to the
+        # widget, so they work without the keyboard focus too)
+        own_arrows = cls not in ("Listbox", "Treeview") and bool(str(call("bind", f, "<<NextLine>>")))
         if action in ("up", "down") and cls in ("Listbox", "Treeview"):
             call("event", "generate", f, "<Up>" if action == "up" else "<Down>")
+        elif action in ARROWS and own_arrows:          # e.g. the folder list in Tk's folder picker
+            call("event", "generate", f, ARROWS[action])
+        elif action in ("left", "right") and _step_value(app, f, cls, -1 if action == "left" else 1):
+            pass
         elif action in ("up", "left", "prev"):
             nxt = str(call("tk_focusPrev", f))
             if nxt:
@@ -464,9 +529,18 @@ def first_focusable(app, top: str) -> str:
 def close_window(app, top: str, focused: str = ""):
     """Escape where the window handles it (Tk's question boxes do), else its close button."""
     call = app.tk.call
-    if str(call("bind", top, "<Escape>")) or (focused and str(call("bind", focused, "<Escape>"))):
-        call("event", "generate", focused or top, "<Escape>")
-        return
+    for w in (focused, top):
+        script = str(call("bind", w, "<Escape>")) if w else ""
+        if script and "%" not in script:
+            # run what Escape does (e.g. ".__tk__messagebox.cancel invoke"): a generated key press
+            # is lost when the window system hasn't given the window the keyboard focus
+            app.tk.eval(script)
+            return
+        if script and str(call("focus")):              # a Python handler: needs a real key press,
+            call("event", "generate", w, "<Escape>")   # which only arrives with the keyboard focus
+            return
+        if script:
+            break                                      # no focus: close it as its close button would
     cmd = str(call("wm", "protocol", top, "WM_DELETE_WINDOW"))
     if cmd:
         app.tk.eval(cmd)

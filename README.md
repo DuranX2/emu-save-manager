@@ -432,7 +432,12 @@ its `--rom-library` launch option or its name).
 - **Controller:** D-pad / left stick move, **A** a game's actions, **X** select several, **LB / RB**
   system, **Y** the Library's menu, **View** covers / list, **LT** the right-click menu (a game's
   actions, or the system's menu on the systems list), **right stick** scrolls without moving the
-  cursor. The right stick scrolls lists and text in the Save Manager's windows too.
+  cursor. The right stick scrolls lists and text in the Save Manager's windows too. The Y menu also has
+  **Transfers** (cancel one, see why one failed, Cancel all, Clear finished). In every other window and
+  question: the D-pad moves between buttons and fields, **A** presses, **B** cancels, **Left / Right**
+  change a dropdown's or number's value, and in Tk's file / folder picker the D-pad moves through the
+  list (**LB / RB** move on). Questions answer the controller even when Game Mode doesn't give them the
+  keyboard focus.
 
 ## Updates
 Once a day the app asks GitHub for the latest release (only the version number and release notes

@@ -977,6 +977,7 @@ class MatchDialog(tk.Toplevel):
         self.tv.column("year", width=70)
         self.tv.pack(fill="both", expand=True)
         self.tv.bind("<Double-1>", lambda ev: self.use())
+        self.tv.bind("<Return>", lambda ev: self.use())                  # A on a controller
         self.msg = ttk.Label(f, text="", foreground=apptheme.DIM)
         self.msg.pack(anchor="w", pady=4)
         b = ttk.Frame(f)

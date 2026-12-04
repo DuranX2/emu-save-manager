@@ -84,6 +84,7 @@ class CardPane(ttk.LabelFrame):
         self.tree.bind("<<TreeviewSelect>>", lambda e: dialog.update_buttons())
         self.tree.bind("<Delete>", lambda e: dialog.delete_selected())
         self.tree.bind("<Double-1>", self.show_details)
+        self.tree.bind("<Return>", self.show_details)                   # A on a controller
         self.tree.bind("<Control-a>", self.select_all)
         self.tree.bind("<Control-A>", self.select_all)
         dialog.dnd.register(self)

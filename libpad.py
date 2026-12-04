@@ -11,7 +11,8 @@
   LT               games: the game's actions (as A, and as a right-click) · systems: the system's
                    actions (look up its artwork, leave it out of artwork look-ups, Check-up, BIOS)
   Right stick      scroll the games or the systems list (the cursor stays where it is)
-  Y                the Library's menu: Refresh, Check-up, BIOS, Artwork, Settings, Show filter,
+  Y                the Library's menu: Refresh, Transfers (cancel a transfer, see why one failed,
+                   Cancel all, Clear finished), Check-up, BIOS, Artwork, Settings, Show filter,
                    covers / list
   View             covers / list
 
@@ -345,6 +346,40 @@ def system_items(app, system):
     return items
 
 
+def transfer_items(app):
+    """The transfer queue's buttons and each job (its details, cancel), for the Y menu."""
+    q = getattr(app, "q", None)
+    if q is None:
+        return []
+    import libqueue as Q
+    jobs = q.snapshot()
+    if not jobs:
+        return []
+
+    def pick(jid, then):
+        def go():
+            if app.qtree.exists(jid):
+                app.qtree.selection_set(jid)
+                app.qtree.see(jid)
+            then()
+        return go
+
+    items = []
+    for j in jobs[:30]:
+        acts = []
+        if j.state in ("queued", "running"):
+            acts.append(("Cancel", pick(j.id, app.cancel_job)))
+        if j.error:
+            acts.append(("Show the error", pick(j.id, app._job_details)))
+        label = f"{Q.KINDS.get(j.kind, j.kind)}: {j.title}  ({j.state})"
+        items.append((label, acts or [("Nothing to do", lambda: None)]))
+    if any(j.state in ("queued", "running") for j in jobs):
+        items.append(("Cancel all", q.cancel_all))
+    if any(j.state not in ("queued", "running") for j in jobs):
+        items.append(("Clear finished", q.clear_finished))
+    return items
+
+
 def library_items(app):
     """The Y menu. "view" and ("filter", name) are filled in by the pad."""
     import ui_library as U
@@ -354,6 +389,9 @@ def library_items(app):
              ("Check for updates…", getattr(a, "open_updates", None)), ("Open log folder", a.open_log),
              ("List view" if a.view == "covers" else "Covers view", "view")]
     items = [(t, f) for t, f in items if f is not None]
+    jobs = transfer_items(a)
+    if jobs:
+        items.insert(1, ("Transfers", jobs))
     if a.v_search.get():
         items.append(("Clear the search", lambda: a.v_search.set("")))
     for f in U.FILTERS:
