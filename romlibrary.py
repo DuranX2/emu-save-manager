@@ -145,7 +145,10 @@ def clean_title(name: str) -> str:
 # Stacks: discs, regions and variants of one game shown as one entry (display only)
 # ---------------------------------------------------------------------------
 _TAG = re.compile(r"\s*[\(\[]([^\)\]]*)[\)\]]")
-_DISC = re.compile(r"^(?:disc|disk|cd|dvd|side)\s*([0-9]+|[a-z])(?:\s*of\s*\d+)?$", re.I)
+_DISC = re.compile(r"^(?:disc|disk|cd|dvd|side)\s*([0-9]+|[ivx]+|[a-z])(?:\s*of\s*\d+)?$", re.I)
+# a disc number written into the name, not in brackets: "Policenauts - English - Disc 1", "Game CD2"
+_TRAIL_DISC = re.compile(r"[\s_,\-–]+((?:disc|disk|cd)\s*(?:[0-9]+|[ivx]+)(?:\s*of\s*\d+)?)\s*$", re.I)
+_ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10}
 _REGIONS = (
     (0, ("usa", "us", "america", "world", "u", "ntsc-u", "ntsc")),
     (1, ("europe", "eu", "e", "pal", "uk", "united kingdom", "germany", "france", "spain", "italy",
@@ -163,6 +166,10 @@ def title_tags(title: str):
     """('Final Fantasy VII', ['USA', 'Disc 1']) from 'Final Fantasy VII (USA) (Disc 1)'."""
     tags = tuple(t.strip() for t in _TAG.findall(title))
     base = _TAG.sub("", title).strip()
+    m = _TRAIL_DISC.search(base)
+    if m and m.start() > 0:                       # "… - Disc 1" counts as a disc tag
+        tags += (m.group(1).strip(),)
+        base = base[:m.start()].strip()
     return base, tags
 
 
@@ -182,16 +189,23 @@ def disc_of(title: str):
     for t in title_tags(title)[1]:
         m = _DISC.match(t)
         if m:
-            v = m.group(1)
-            return int(v) if v.isdigit() else ord(v.lower()) - 96
+            v = m.group(1).lower()
+            if v.isdigit():
+                return int(v)
+            if v in _ROMAN and not t.lower().startswith("side"):      # Disc I, Disc II (but Side A)
+                return _ROMAN[v]
+            return ord(v[0]) - 96 if len(v) == 1 else None
     return None
 
 
 @functools.lru_cache(maxsize=200_000)            # titles don't change: work each out once
 def version_label(title: str) -> str:
     """The title without its disc tag: one version of the game."""
-    return re.sub(r"\s+", " ", _TAG.sub(lambda m: "" if _DISC.match(m.group(1).strip()) else m.group(0),
-                                        title)).strip()
+    t = _TAG.sub(lambda m: "" if _DISC.match(m.group(1).strip()) else m.group(0), title)
+    m = _TRAIL_DISC.search(_TAG.sub("", t))
+    if m and m.start() > 0:
+        t = _TRAIL_DISC.sub("", t, count=1) if _TRAIL_DISC.search(t) else t
+    return re.sub(r"\s+", " ", t).strip()
 
 
 @functools.lru_cache(maxsize=200_000)            # titles don't change: work each out once
