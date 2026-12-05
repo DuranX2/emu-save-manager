@@ -85,7 +85,7 @@ def _ini_get(cp, section, key):
 def pcsx2_bios_folder(base: Path) -> Optional[Path]:
     """PCSX2 keeps [Folders] Bios in inis/PCSX2.ini (relative to its data folder)."""
     for ini in (base / "inis" / "PCSX2.ini", base / "inis" / "PCSX2_ui.ini"):
-        if ini.is_file():
+        if _isfile(ini):
             v = _ini_get(_ini(ini), "Folders", "Bios")
             if v:
                 p = Path(v)
@@ -137,6 +137,72 @@ def xemu_files(toml_file: Path) -> dict:
 # ---------------------------------------------------------------------------
 # Finding targets on this device
 # ---------------------------------------------------------------------------
+BLOCKED: Dict[str, str] = {}      # folder -> why it couldn't be used (shown in the Vault's log)
+
+
+def _probe(fn, p) -> bool:
+    """fn(p) (is_dir / is_file / exists), False when the folder can't be read. Windows can refuse
+    a path through a link it doesn't trust (WinError 448, "untrusted mount point" - EmuDeck's save
+    links into Emulation/saves on the user's PC); pathlib only passes over a few Windows errors, so
+    this one used to abort the whole Vault scan."""
+    try:
+        return fn(Path(p))
+    except OSError as ex:
+        BLOCKED[str(p)] = (f"Windows won't open it through a link it doesn't trust (WinError 448)"
+                           if getattr(ex, "winerror", None) == 448 else str(ex))
+        return False
+
+
+def _isdir(p) -> bool:
+    return _probe(Path.is_dir, p)
+
+
+def _isfile(p) -> bool:
+    return _probe(Path.is_file, p)
+
+
+def _exists(p) -> bool:
+    return _probe(Path.exists, p)
+
+
+def _strip_ext(p: str) -> str:
+    return p[4:] if p.startswith("\\\\?\\") else p
+
+
+def follow_links(p) -> Optional[Path]:
+    """The folder `p` really is, found by reading each link on the way (os.readlink reads a link
+    or junction without going through it, which Windows allows even when it refuses the path).
+    None when that doesn't lead to a readable folder."""
+    p = Path(p)
+    try:
+        cur = Path(p.anchor)
+        for part in p.parts[1:] if p.anchor else p.parts:
+            cur = cur / part
+            for _ in range(16):                                 # a link to a link …
+                try:
+                    if not (os.path.islink(cur) or getattr(os.path, "isjunction", lambda _x: False)(cur)):
+                        break
+                    tgt = Path(_strip_ext(os.readlink(cur)))
+                except OSError:
+                    break
+                cur = tgt if tgt.is_absolute() else cur.parent / tgt
+        return cur if cur != p and cur.is_dir() else None
+    except OSError:
+        return None
+
+
+def usable_dir(p) -> Optional[Path]:
+    """`p` if it's a folder we can use, else the folder it links to when Windows refuses the link."""
+    if _isdir(p):
+        return Path(p)
+    if str(p) in BLOCKED:
+        real = follow_links(p)
+        if real is not None:
+            BLOCKED[str(p)] += f"; using the folder it links to: {real}"
+            return real
+    return None
+
+
 def _under(p: Path, parent: Path) -> bool:
     try:
         p.resolve().relative_to(parent.resolve())
@@ -148,6 +214,7 @@ def _under(p: Path, parent: Path) -> bool:
 def find_targets(resolve=None) -> List[Target]:
     """resolve(emu) -> {location label: Path} - the app's own save-folder detection."""
     resolve = resolve or (lambda emu: {})
+    BLOCKED.clear()
     found: List[Target] = []
     appdata = Path(os.environ.get("APPDATA", HOME / "AppData" / "Roaming"))
     config = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
@@ -158,7 +225,7 @@ def find_targets(resolve=None) -> List[Target]:
 
     def from_saves(emu, label):
         p = resolve(emu).get(label)
-        if not p or not Path(p).is_dir():
+        if not p or not _isdir(p):
             return None
         if any(_under(Path(p), s) for s in emudeck_saves):
             return None                    # EmuDeck's links: the EmuDeck target covers it
@@ -170,7 +237,7 @@ def find_targets(resolve=None) -> List[Target]:
     seen = set()
     for r in roots:
         b = r / "bios"
-        if b.is_dir() and str(b).lower() not in seen:
+        if _isdir(b) and str(b).lower() not in seen:
             seen.add(str(b).lower())
             found.append(Target("emudeck", b, "EmuDeck settings"))
 
@@ -192,7 +259,7 @@ def find_targets(resolve=None) -> List[Target]:
              config / "retroarch" / "retroarch.cfg",
              flat / "org.libretro.RetroArch" / "config" / "retroarch" / "retroarch.cfg"]
     for c in cfgs:
-        if c.is_file():
+        if _isfile(c):
             s = retroarch_system_folder(c)
             if s:
                 found.append(Target("retroarch", s, f"{c}"))
@@ -205,7 +272,7 @@ def find_targets(resolve=None) -> List[Target]:
     if hdd:
         tomls.insert(0, Path(hdd) / "xemu.toml")
     for t in tomls:
-        if t.is_file():
+        if _isfile(t):
             files = xemu_files(t)
             if files:
                 folder = next(iter(files.values())).parent
@@ -214,8 +281,9 @@ def find_targets(resolve=None) -> List[Target]:
     # Dolphin: <User>/GC/<USA|EUR|JAP>/IPL.bin, beside the GameCube saves
     gc = resolve("Dolphin").get("GameCube Saves")
     for g in ([Path(gc)] if gc else []) + [emudeck_app / "Dolphin-x64" / "User" / "GC"]:
-        if g.is_dir():
-            found.append(Target("dolphin", g, f"Dolphin GameCube folder {g}"))
+        use = usable_dir(g)
+        if use is not None:
+            found.append(Target("dolphin", use, f"Dolphin GameCube folder {use}"))
 
     # RPCS3: its firmware is installed (unpacked into dev_flash), not copied; shown with its version
     found += rpcs3_targets(resolve, config, flat, appdata, emudeck_app)
@@ -260,8 +328,8 @@ def rpcs3_roots(resolve=None, config=None, flat=None, appdata=None, emudeck_app=
             real = os.path.normcase(os.path.realpath(c))
         except OSError:
             continue
-        if real in seen or not ((c / "dev_flash").is_dir() or (c / "config.yml").is_file()
-                                or (c / "GuiConfigs").is_dir()):
+        if real in seen or not (_isdir(c / "dev_flash") or _isfile(c / "config.yml")
+                                or _isdir(c / "GuiConfigs")):
             continue
         seen.add(real)
         out.append(c)
@@ -298,7 +366,7 @@ def ryujinx_roots(config=None, flat=None, appdata=None) -> List[Path]:
             real = os.path.normcase(os.path.realpath(c))
         except OSError:
             continue
-        if real in seen or not ((c / "system").is_dir() or (c / "bis").is_dir() or (c / "Config.json").is_file()):
+        if real in seen or not (_isdir(c / "system") or _isdir(c / "bis") or _isfile(c / "Config.json")):
             continue
         seen.add(real)
         out.append(c)
@@ -313,7 +381,7 @@ def ryujinx_state(root: Path) -> dict:
         fw = sum(1 for x in reg.iterdir() if x.name.lower().endswith(".nca"))
     except OSError:
         fw = 0
-    return {"keys": (Path(root) / "system" / "prod.keys").is_file(), "firmware": fw}
+    return {"keys": _isfile(Path(root) / "system" / "prod.keys"), "firmware": fw}
 
 
 def ryujinx_targets(config=None, flat=None, appdata=None) -> List[Target]:
@@ -427,7 +495,7 @@ def plan(target: Target, entries) -> List[tuple]:
     def switch_files(folder: Path):
         """EmuDeck's Emulation/bios/ryujinx: keys/ (as EmuDeck documents) and firmware/<name>/ to
         install from. Only where Ryujinx is set up (the folder exists)."""
-        if not (folder / "ryujinx").is_dir():
+        if not _isdir(folder / "ryujinx"):
             return
         for e in switch_keys(entries):
             out.append((e, folder / "ryujinx" / "keys" / e.ident.names[0]))
@@ -528,7 +596,7 @@ def status_of(target: Target, entries) -> dict:
             import gamebios                     # any zip with the right pieces will do for MAME
             chk = gamebios.check_zip(target.extra["set"], d)
             state = {"ok": "present", "missing": "missing"}.get(chk, "conflict")
-        elif not d.exists():
+        elif not _exists(d):
             state = "missing"
         elif e.ident.status == "unverified":
             state = "present"                  # something's there already; an unverified file never replaces it
@@ -635,7 +703,7 @@ def uninstall(backup_dir: Path, log=print) -> int:
     moved, keep = 0, {}
     for path, md5 in manifest.items():
         p = Path(path)
-        if not p.exists():
+        if not _exists(p):
             continue
         if _md5_file(p) != md5:
             keep[path] = md5           # changed since; not ours any more
