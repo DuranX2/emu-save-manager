@@ -218,6 +218,8 @@ class BiosVaultDialog(tk.Toplevel):
             targets = biostargets.find_targets(self.app.resolve)
             stats = [(t, biostargets.status_of(t, entries), biostargets.coverage(t, entries))
                      for t in targets]
+            for folder, why in sorted(biostargets.BLOCKED.items()):   # e.g. WinError 448 on a link
+                self._write(f"Couldn't open {folder}: {why}")
             self.q.put(("scanned", entries, targets, stats))
 
         self._run(work, then_refresh=False)
