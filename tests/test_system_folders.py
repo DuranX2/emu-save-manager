@@ -65,7 +65,7 @@ while time.time() < end and any(j.state in ("queued", "running") for j in q.snap
 states = {j.key: (j.state, j.error) for j in q.snapshot()}
 ok(all(s == "done" for s, _e in states.values()), states)
 ok((x360 / "Forza 2 (USA).iso").is_file() and not (roms / "xbox360").exists(), "checked out to the other drive")
-ok((ps3 / "Racer (USA)/PS3_GAME/USRDIR/EBOOT.BIN").is_file(), "a folder game too")
+ok((ps3 / "Racer (USA).ps3/PS3_GAME/USRDIR/EBOOT.BIN").is_file(), "a folder game too (as Name.ps3, for ES-DE)")
 ok(lb.status("xbox360/Forza 2 (USA).iso")[0] == "here" and lb.item_dir(lb.local["xbox360/Forza 2 (USA).iso"]) == x360, "")
 lb.refresh_local()
 ok(lb.status("ps3/Racer (USA)")[0] == "here", lb.status("ps3/Racer (USA)"))

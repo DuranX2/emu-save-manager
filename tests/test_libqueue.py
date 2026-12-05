@@ -34,7 +34,7 @@ assert q.wait_idle(60), [(j.title, j.state) for j in q.jobs]
 assert all(j.state == "done" for j in jobs), [(j.title, j.state, j.error) for j in jobs]
 assert (local / "ps2/Okami (USA).iso").read_bytes() == (lib / "ps2/Okami (USA).iso").read_bytes()
 assert (local / "psx/FF7 (USA) (Disc 2).chd").stat().st_size == 400_000
-assert (local / "ps3/Demon's Souls [BLUS30443]/PS3_GAME/USRDIR/EBOOT.BIN").is_file()
+assert (local / "ps3/Demon's Souls [BLUS30443].ps3/PS3_GAME/USRDIR/EBOOT.BIN").is_file()
 assert (local / "neogeo/mslug.zip").is_file(), "new system folders use EmuDeck's name"
 for k in ("ps2/Okami (USA).iso", "psx/FF7 (USA).m3u", "ps3/Demon's Souls [BLUS30443]"):
     assert lb.status(k)[0] == "here", (k, lb.status(k))
@@ -91,7 +91,7 @@ assert not (local / "psx/FF7 (USA) (Disc 1).chd").exists() and (local / "psx").i
 assert (lib / "psx/FF7 (USA) (Disc 1).chd").exists(), "the library copy is never touched"
 assert lb.status("psx/FF7 (USA).m3u")[0] == "not_here" and "psx/FF7 (USA).m3u" not in lb.manifest()
 [cd] = q3.add("checkin", ["ps3/Demon's Souls [BLUS30443]"]); assert q3.wait_idle(30) and cd.state == "done"
-assert not (local / "ps3/Demon's Souls [BLUS30443]").exists(), "empty game folders are tidied"
+assert not (local / "ps3/Demon's Souls [BLUS30443].ps3").exists(), "empty game folders are tidied"
 print("4. check in removed the local copies, library untouched: ok")
 
 # 5. refusals: a game only here, and a local copy that differs from the library's
