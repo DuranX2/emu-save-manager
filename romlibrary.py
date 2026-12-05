@@ -320,6 +320,40 @@ def rekey_dict(d: dict) -> dict:
     return out
 
 
+# ES-DE lists a PS3 game folder only when its name ends in ".ps3" (with "RPCS3 Directory" chosen as
+# the PS3 emulator). A checkout writes "Name.ps3"; the library's own folder may be called either way,
+# and "Name" there and "Name.ps3" on a machine are the same game.
+DIR_SUFFIX = {"ps3": ".ps3"}
+
+
+def key_path(system: str, path: str, is_dir: bool) -> str:
+    """The part of a game's key after the system: its path, less a folder suffix (DIR_SUFFIX)."""
+    suf = DIR_SUFFIX.get(system)
+    if is_dir and suf and path.lower().endswith(suf) and len(path) > len(suf):
+        return path[:-len(suf)]
+    return path
+
+
+def local_path_for(item) -> str:
+    """Where a library game goes on a machine (relative to the system folder): its own path, or for
+    a PS3 folder 'Name.ps3' so ES-DE lists it."""
+    suf = DIR_SUFFIX.get(item.system)
+    if item.is_dir and suf and not item.path.lower().endswith(suf):
+        return item.path + suf
+    return item.path
+
+
+def rebase(rel: str, from_path: str, to_path: str) -> str:
+    """A file path under one name of a game folder, under the other ('X/a.bin' -> 'X.ps3/a.bin')."""
+    if from_path == to_path:
+        return rel
+    if rel == from_path:
+        return to_path
+    if rel.startswith(from_path + "/"):
+        return to_path + rel[len(from_path):]
+    return rel
+
+
 class Item:
     """One game: a file with its companion files, or a folder."""
     __slots__ = ("system", "sysdir", "key", "title", "files", "size", "mtime", "is_dir", "path")
@@ -328,7 +362,7 @@ class Item:
         self.sysdir = sysdir                  # folder name as it is in this listing
         self.system = canonical(sysdir)
         self.path = path                      # item path relative to the system folder
-        self.key = f"{self.system}/{path}"    # same key in the library and on every machine
+        self.key = f"{self.system}/{key_path(self.system, path, is_dir)}"   # the same everywhere
         self.title = title
         self.files = files                    # {path relative to system folder: (size, mtime)}
         self.size = sum(s for s, _ in files.values())
@@ -1225,7 +1259,7 @@ class Library:
                 return "card_out", self.offline[system][1]
             return "not_here", ""
         want = {p: s for p, (s, _) in lib.files.items()}
-        have = {p: s for p, (s, _) in loc.files.items()}
+        have = {rebase(p, loc.path, lib.path): s for p, (s, _) in loc.files.items()}   # 'X.ps3' here
         if all(have.get(p) == s for p, s in want.items()):
             return "here", ""
         got = sum(min(have.get(p, 0), s) for p, s in want.items())

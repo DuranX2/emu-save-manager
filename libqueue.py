@@ -331,10 +331,14 @@ class TransferQueue:
             target = lib.offline.get(item.system, ("", os.readlink(dst) if dst.is_symlink() else ""))[1]
             raise RuntimeError(f"{L.system_name(item.system)}'s folder ({dst.name}) is a link to {target}, "
                                f"which isn't there. Insert that SD card, then try again.")
+        here = L.local_path_for(item)            # a PS3 folder arrives as "Name.ps3" (for ES-DE)
+
+        def lrel(rel):
+            return L.rebase(rel, item.path, here)
         have = {}
         for rel in item.files:
             try:
-                have[rel] = (dst / rel).stat().st_size
+                have[rel] = (dst / lrel(rel)).stat().st_size
             except OSError:
                 pass
         already = sum(s for rel, (s, _) in item.files.items() if have.get(rel) == s)
@@ -349,11 +353,16 @@ class TransferQueue:
         job.done = already
         todo = [rel for rel, (s, _) in item.files.items() if have.get(rel) != s]
         if todo:
-            self._copy(job, L.join(lib.location, lib.lib_dir_for(item.system)), str(dst), todo, already)
+            src = L.join(lib.location, lib.lib_dir_for(item.system))
+            if here != item.path:                # copy the folder's contents into "Name.ps3"
+                self._copy(job, L.join(src, item.path), str(dst / here),
+                           [rel[len(item.path) + 1:] for rel in todo], already)
+            else:
+                self._copy(job, src, str(dst), todo, already)
         bad = []
         for rel, (s, _) in item.files.items():
             try:
-                if (dst / rel).stat().st_size != s:
+                if (dst / lrel(rel)).stat().st_size != s:
                     bad.append(rel)
             except OSError:
                 bad.append(rel)
@@ -362,8 +371,8 @@ class TransferQueue:
         custom = item.system in lib.system_folders
         with lib.lock:
             lib.local_sysdirs.setdefault(item.system, item.system if custom else dst.name)
-            lib.local[job.key] = L.Item(item.system if custom else dst.name, item.path, item.title,
-                                        {rel: (s, time.time()) for rel, (s, _) in item.files.items()},
+            lib.local[job.key] = L.Item(item.system if custom else dst.name, here, item.title,
+                                        {lrel(rel): (s, time.time()) for rel, (s, _) in item.files.items()},
                                         item.is_dir)
             if custom:
                 lib.local_roots[job.key] = dst
@@ -379,9 +388,12 @@ class TransferQueue:
             raise RuntimeError("This game isn't in the library, so removing it here would lose it. "
                                "Use Add to library first.")
         incomplete = lib.manifest().get(job.key, {}).get("incomplete")
-        lib_sizes = self._remote_sizes(L.join(lib.location, lib.lib_dir_for(item.system)), list(loc.files))
+        def librel(rel):                           # 'Name.ps3/…' here is 'Name/…' in the library
+            return L.rebase(rel, loc.path, item.path)
+        lib_sizes = self._remote_sizes(L.join(lib.location, lib.lib_dir_for(item.system)),
+                                       [librel(r) for r in loc.files])
         for rel, (s, _) in loc.files.items():
-            ls = lib_sizes.get(rel)
+            ls = lib_sizes.get(librel(rel))
             if ls is None:
                 raise RuntimeError(f"The library doesn't have {rel}; use Add to library first.")
             if ls != s and not (incomplete and s < ls):

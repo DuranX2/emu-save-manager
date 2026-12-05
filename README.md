@@ -433,6 +433,10 @@ its `--rom-library` launch option or its name).
   the system shows as not connected and checkouts say so. A folder inside the system's own ROM folder
   (e.g. `Emulation/roms/xbox360/roms` on the Steam Deck, where the rest of `xbox360` holds cache folders)
   is read *instead of* that system's ROM folder, so only the games in it are listed.
+- **PS3 games for ES-DE**: ES-DE lists a PS3 game folder only when its name ends in `.ps3`, so a checkout
+  writes `Game [BLUS…].ps3`; the library's own folder keeps its name, and `Game` there and `Game.ps3` here
+  are one game (a folder you renamed by hand counts too). In ES-DE choose **RPCS3 Directory (Standalone)**
+  as the PS3 emulator (Other settings > Alternative emulators), once.
 - **Stacks** (View → "Stack discs & regions", on by default): a game's discs, regions and variants
   (revisions, betas, demos, copies in another format) show as one entry with a badge such as
   "3 discs · 2 versions". The stack stands for its preferred version (USA, then Europe, then Japan;
