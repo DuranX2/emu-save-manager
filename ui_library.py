@@ -787,9 +787,12 @@ class LibraryApp(tk.Tk):
         self.meta.load_local_copy()
         self.images.forget()
         if self.lib.load_cache():
-            self.lib.refresh_local()
+            # this machine's games from the last scan (never scanned here: the window thread would
+            # freeze on a big ROM folder); the refresh below scans again in the background
+            known = self.lib.load_local_cache()
             self.fill_all()
-            self.set_status(f"Showing the library as of {time.strftime('%d %b %H:%M', time.localtime(self.lib.indexed_at))}; refreshing…")
+            self.set_status(f"Showing the library as of {time.strftime('%d %b %H:%M', time.localtime(self.lib.indexed_at))}; "
+                            + ("refreshing…" if known else "checking what's on this machine…"))
         self.q = Q.TransferQueue(self.lib, log=lambda m: self.events.put(("log", m)))
         self.refresh()
 
