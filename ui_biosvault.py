@@ -131,6 +131,12 @@ class BiosVaultDialog(tk.Toplevel):
         self.ttree.configure(yscrollcommand=sb.set)
         self.ttree.pack(side="left", fill="both", expand=True)
         sb.pack(side="left", fill="y")
+        # a row's whole text, wrapped: long notes don't fit the list, which doesn't scroll sideways
+        self.tdetail = ttk.Label(right, text="Select a line to read all of it.", foreground=self.c["dim"],
+                                 wraplength=440, justify="left")
+        self.tdetail.pack(fill="x", pady=(6, 0))
+        right.bind("<Configure>", lambda e: self.tdetail.configure(wraplength=max(200, e.width - 16)))
+        self.ttree.bind("<<TreeviewSelect>>", self._explain_target)
 
         opts = ttk.Frame(self, padding=(10, 2))
         opts.pack(fill="x")
@@ -259,12 +265,20 @@ class BiosVaultDialog(tk.Toplevel):
             else:
                 shown = f"{st['present']} of {total}"
             node = self.ttree.insert("", "end", text=t.name, open=True, values=(shown,), tags=("emu",))
-            self.ttree.insert(node, "end", text=str(t.folder), values=("",))
+            if t.kind in ("rpcs3", "ryujinx"):     # its own folder, shown so you know which install it is
+                self.ttree.insert(node, "end", text=f"Its own folder (nothing is copied here): {t.folder}",
+                                  values=("",))
+            else:
+                self.ttree.insert(node, "end", text=str(t.folder), values=("",))
             for n_ in notes:
                 self.ttree.insert(node, "end", text="⚠ " + n_, values=("",), tags=("note",))
             if st["missing"]:
                 self.ttree.insert(node, "end", text=f"{st['missing']} file(s) can be installed",
                                   values=("",))
+        first_note = next((i for t_ in self.ttree.get_children() for i in self.ttree.get_children(t_)
+                           if "note" in self.ttree.item(i, "tags")), None)
+        if first_note:                             # the first problem, readable without selecting it
+            self.tdetail.config(text=self.ttree.item(first_note, "text"))
 
     # ---- actions ---------------------------------------------------------------------------
     def _show_cloud(self):
@@ -333,6 +347,15 @@ class BiosVaultDialog(tk.Toplevel):
             self.refresh()
 
         ttk.Button(win, text="Move", command=ok).pack(pady=10)
+
+    def _explain_target(self, _e=None):
+        sel = self.ttree.selection()
+        if sel:
+            text = self.ttree.item(sel[0], "text")
+            parent = self.ttree.parent(sel[0])
+            if parent:
+                text = f"{self.ttree.item(parent, 'text')}: {text}"
+            self.tdetail.config(text=text)
 
     def _explain(self, _e=None):
         sel = [i for i in self.tree.selection() if "/" in i]
