@@ -29,6 +29,7 @@ IS_WIN = platform.system() == "Windows"
 APP_DIR = Path.home() / ".emu_rom_library"
 CONFIG_FILE = APP_DIR / "config.json"
 INDEX_CACHE = APP_DIR / "index_cache.json"
+LOCAL_CACHE = INDEX_CACHE.with_name("local_cache.json")   # this machine's games, last time
 LOCAL_MANIFEST = APP_DIR / "checked_out.json"
 OWN_RCLONE_CONF = APP_DIR / "rclone.conf"
 META_DIR = ".library"
@@ -990,6 +991,36 @@ class Library:
         with self.lock:
             self.local, self.local_sysdirs, self.offline = local, sysdirs, offline
             self.local_roots = roots
+        _write_json(LOCAL_CACHE, {"version": 1, "where": self._local_signature(), "at": time.time(),
+                                  "sysdirs": sysdirs, "offline": {k: list(v) for k, v in offline.items()},
+                                  "items": [dict(it.to_json(), root=str(roots[k]) if k in roots else None)
+                                            for k, it in local.items()]})
+
+    def _local_signature(self) -> list:
+        return [str(self.local_roms or ""),                # lists, not tuples: compared after a JSON trip
+                sorted([k, str(v)] for k, v in (self.system_folders or {}).items())]
+
+    def load_local_cache(self) -> bool:
+        """This machine's games as the last scan found them, so the window can open at once; the
+        background refresh scans again (a big ROM folder on a cold disk took over 10 s, and Windows
+        called the window "Not responding")."""
+        c = _read_json(LOCAL_CACHE, {})
+        if c.get("version") != 1 or c.get("where") != self._local_signature():
+            return False
+        local, roots = {}, {}
+        for d in c.get("items", []):
+            try:
+                it = Item.from_json(d)
+            except (KeyError, TypeError, ValueError):
+                continue
+            local[it.key] = it
+            if d.get("root"):
+                roots[it.key] = Path(d["root"])
+        with self.lock:
+            self.local, self.local_roots = local, roots
+            self.local_sysdirs = dict(c.get("sysdirs", {}))
+            self.offline = {k: tuple(v) for k, v in c.get("offline", {}).items()}
+        return True
 
     def replaced_sysdirs(self) -> set:
         """Folder names in the ROM folder whose system has its own folder INSIDE them (e.g. Xbox 360
