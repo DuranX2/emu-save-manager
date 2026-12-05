@@ -763,8 +763,10 @@ def coverage(target: Target, entries) -> List[str]:
         vault = (pup.ident.extra or {}).get("version", "") if pup else ""
         how = "In RPCS3: File > Install Firmware, then pick PS3UPDAT.PUP (EmuDeck's BIOS folder has a copy)"
         if not pup:
-            notes.append("No PS3 system software (PS3UPDAT.PUP) in the vault" +
-                         ("" if have else "; RPCS3 has no firmware installed"))
+            notes.append(("RPCS3 has no firmware installed, and " if not have else "") +
+                         "the vault has no PS3 system software. Add PS3UPDAT.PUP to the vault (Add files… "
+                         "on the left), then Install: it goes to Emulation/bios. Then in RPCS3: File > "
+                         "Install Firmware, and pick it there")
         elif not have:
             notes.append(f"No firmware installed yet; the vault has {vault}. {how}")
         elif biosdb.version_key(have) < biosdb.version_key(vault):

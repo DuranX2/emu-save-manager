@@ -89,7 +89,7 @@ ok(any("4.91 installed; the vault has a newer one, 4.93" in n for n in biostarge
 vt.write_text("release:04.9300:\nbuild:1,2:\n")
 ts = [x for x in biostargets.find_targets() if x.kind == "rpcs3"]
 ok(ts[0].extra["firmware"] == "4.93" and not biostargets.coverage(ts[0], entries), "up to date: no note")
-ok(any("No PS3 system software" in n for n in biostargets.coverage(ts[0], [])), "")
+ok(any("the vault has no PS3 system software" in n and "Add files" in n and "Install Firmware" in n for n in biostargets.coverage(ts[0], [])), "")
 r = biostargets.install(ts[0], entries, log=lambda m: None)
 ok(sorted(p.name for p in rp.iterdir()) == ["GuiConfigs", "dev_flash"], list(rp.iterdir()))
 # found next to its saves when it lives elsewhere (a portable copy)
@@ -121,6 +121,12 @@ while time.time() < end:
     if any(t_ == "RPCS3 firmware" for t_, _v in rows):
         break
 ok(any(t_ == "RPCS3 firmware" and v and v[0] == "firmware 4.93" for t_, v in rows), rows)
+# its own folder is labelled as such (not a place to put the file); a selected line shows in full
+node = next(i for i in w.ttree.get_children() if w.ttree.item(i, "text") == "RPCS3 firmware")
+kids = [w.ttree.item(i, "text") for i in w.ttree.get_children(node)]
+ok(any(k.startswith("Its own folder (nothing is copied here): ") for k in kids), kids)
+w.ttree.selection_set(w.ttree.get_children(node)[0]); app.update()
+ok(w.tdetail.cget("text").startswith("RPCS3 firmware: Its own folder"), w.tdetail.cget("text"))
 w.destroy(); app.destroy()
 print("5. the Vault window lists RPCS3 with firmware 4.93: ok")
 print(f"all {checks} checks passed")
