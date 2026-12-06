@@ -73,7 +73,7 @@ assert errors and "different folders" in errors[-1]; errors.clear()
 d.v_local.set(str(local)); d.save()
 assert wait(app, lambda: app.lib and len(app.lib.items) == 15 and not app._indexing), app.lib and len(app.lib.items)
 assert L.load_config()["library"] == str(lib)
-print("   library read:", app.status.cget("text"))
+print("   library read:", app.status_marquee.text)
 
 # 2. lists, statuses, systems
 rows = app.tree.get_children()
@@ -84,8 +84,10 @@ assert status("gc/Pikmin (USA).rvz").startswith("◐ Incomplete"), status("gc/Pi
 assert status("ps2/My Homebrew.iso").startswith("Only on this machine")
 assert status("ps2/God of War (USA).iso") == "In library"
 assert app.tree.set("neogeo/mslug.zip", "system") == "Neo Geo"
-sysrows = {app.sys_tree.set(i, "name"): app.sys_tree.set(i, "count") for i in app.sys_tree.get_children()}
-assert sysrows["PlayStation 2"] == "2 of 6", sysrows
+# the full names (the Deck layout shows short ones, "PS2", and counts as "2/6")
+sysrows = {L.system_name(i) if i != U.ALL else "All systems": app.sys_tree.set(i, "count")
+           for i in app.sys_tree.get_children()}
+assert sysrows["PlayStation 2"] == ("2/6" if app.compact else "2 of 6"), sysrows
 print("2. statuses and systems:", {k: sysrows[k] for k in ("All systems", "PlayStation 2", "GameCube")})
 shot(app, "library-pc.png")
 

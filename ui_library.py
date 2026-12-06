@@ -15,6 +15,7 @@ import apptheme
 import cloudsync
 import libmeta as M
 import libqueue as Q
+import marquee
 import romlibrary as L
 import ui_covers as C
 
@@ -282,8 +283,8 @@ class LibraryApp(tk.Tk):
         style = ttk.Style(self)
         rowh = 30 if self.compact else 22
         style.configure("Lib.Treeview", rowheight=rowh)
-        if self.compact:
-            style.configure("Lib.Vertical.TScrollbar", arrowsize=26, width=26)
+        if self.compact:              # thin: lists are dragged with a finger (TouchScroll) or the pad
+            style.configure("Lib.Vertical.TScrollbar", arrowsize=16, width=16)
         sbstyle = "Lib.Vertical.TScrollbar" if self.compact else "Vertical.TScrollbar"
 
         top = ttk.Frame(self, padding=(10, 8, 10, 4))
@@ -339,6 +340,7 @@ class LibraryApp(tk.Tk):
         ssb.pack(side="right", fill="y")
         self.sys_tree.pack(side="left", fill="both", expand=True)
         self.sys_tree.bind("<<TreeviewSelect>>", self._on_system)
+        self.sys_marquee = marquee.TreeMarquee(self.sys_tree, "name", ellipsize=True)   # names that don't fit
         self.sys_tree.bind("<Button-3>", self._system_context)
         TouchScroll(self.sys_tree)
         pane.add(left, weight=1)
@@ -349,9 +351,11 @@ class LibraryApp(tk.Tk):
         self.tree = ttk.Treeview(self.list_frame, columns=cols, show="tree headings", selectmode="extended",
                                  style="Lib.Treeview")
         self.tree.column("#0", width=24, minwidth=24, stretch=False)    # ▸ opens a stack
-        for c, text, w, anchor in (("fav", "★", 34, "center"), ("title", "Game", 360, "w"),
-                                   ("system", "System", 130, "w"), ("size", "Size", 90, "e"),
-                                   ("status", "Status", 260, "w")):
+        widths = ({"title": 300, "system": 100, "size": 76, "status": 150} if self.compact else
+                  {"title": 360, "system": 130, "size": 90, "status": 260})     # all fit on 1280 px
+        for c, text, w, anchor in (("fav", "★", 34, "center"), ("title", "Game", widths["title"], "w"),
+                                   ("system", "System", widths["system"], "w"), ("size", "Size", widths["size"], "e"),
+                                   ("status", "Status", widths["status"], "w")):
             self.tree.heading(c, text=text, command=lambda c=c: self._sort(c))
             self.tree.column(c, width=w, anchor=anchor, stretch=c in ("title", "status"))
         for tag, color in COLORS.items():
@@ -361,6 +365,8 @@ class LibraryApp(tk.Tk):
         gsb.pack(side="right", fill="y")
         self.tree.pack(side="left", fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._update_selection())
+        self.title_marquee = marquee.TreeMarquee(self.tree, "title")     # the selected title, if cut
+        self.tree.bind("<Configure>", lambda e: self._fit_list_columns(), add="+")
         self.tree.bind("<Double-1>", lambda e: self.show_details())
         self.tree.bind("<Return>", lambda e: self.show_details())      # a keyboard; A opens the action menu
         self.tree.bind("<Button-3>", self._games_context)
@@ -421,8 +427,9 @@ class LibraryApp(tk.Tk):
         self.space_bar.pack(side="left")
         self.space_label = ttk.Label(bottom, text="")
         self.space_label.pack(side="left", padx=8)
-        self.status = ttk.Label(bottom, text="", foreground=apptheme.DIM)
-        self.status.pack(side="right")
+        self.status = ttk.Label(bottom, text="", foreground=apptheme.DIM, anchor="e")
+        self.status.pack(side="right", fill="x", expand=True)        # the room that's left, no more
+        self.status_marquee = marquee.LabelMarquee(self.status)
         self._update_selection()
         self._arrange()
 
@@ -438,6 +445,7 @@ class LibraryApp(tk.Tk):
             self.tf.pack(fill="x", padx=10, before=self.bottom)
 
     COUNT_W = 56                  # the Games column's usual width; wider when the numbers need it
+                                  # (on the Deck the counts are "12/345", so it stays narrow)
 
     def _place_sashes(self):
         try:
@@ -450,6 +458,22 @@ class LibraryApp(tk.Tk):
             pass
 
     DETAILS_MIN = 260             # the details pane gives up to this much width to fit one more cover
+
+    def _fit_list_columns(self):
+        """The Game column takes what the others leave, so the shown columns fill the list exactly
+        (hiding System on the Deck left a gap; on a narrow window Status was pushed off the edge)."""
+        try:
+            total = self.tree.winfo_width()
+            if total < 200:
+                return
+            shown = [c for c in self.tree.cget("displaycolumns") if c != "#all"] or list(self.tree.cget("columns"))
+            others = int(self.tree.column("#0", "width")) + sum(
+                int(self.tree.column(c, "width")) for c in shown if c != "title")
+            want = max(140, total - others - 4)
+            if abs(int(self.tree.column("title", "width")) - want) > 2:
+                self.tree.column("title", width=want)
+        except tk.TclError:
+            pass
 
     def _fit_grid_column(self):
         """If the covers fall a little short of one more column, take that from the details pane
@@ -851,15 +875,19 @@ class LibraryApp(tk.Tk):
             counts[it.system] = counts.get(it.system, 0) + 1
             if lib.status(k)[0] in ("here", "partial", "local_only", "card_out"):
                 here[it.system] = here.get(it.system, 0) + 1
+        self.sys_marquee.forget()
         self.sys_tree.delete(*self.sys_tree.get_children())
         total, total_here = sum(counts.values()), sum(here.values())
-        self.sys_tree.insert("", "end", iid=ALL, values=("All systems", self._count_text(total, total_here), ""))
-        for s in sorted(counts, key=lambda s: L.system_name(s).lower()):
+        m = self.sys_marquee
+        self.sys_tree.insert("", "end", iid=ALL, values=(m.shown(ALL, "All systems"),
+                                                         self._count_text(total, total_here), ""))
+        for s in sorted(counts, key=lambda s: L.system_name(s, short=self.compact).lower()):   # as shown
             sb = self.bios.get(s)
             badge = sb.badge() if sb else ""
             tags = ("bios_missing",) if sb and sb.state == "missing" and sb.need == "required" else ()
             self.sys_tree.insert("", "end", iid=s, tags=tags,
-                                 values=(L.system_name(s), self._count_text(counts[s], here.get(s, 0)), badge))
+                                 values=(m.shown(s, L.system_name(s, short=self.compact)),
+                                         self._count_text(counts[s], here.get(s, 0)), badge))
         if self.system_sel not in counts and self.system_sel != ALL:
             self.system_sel = ALL
         self.sys_tree.selection_set(self.system_sel)
@@ -883,9 +911,10 @@ class LibraryApp(tk.Tk):
             self._count_extra = extra
             self._place_sashes()
 
-    @staticmethod
-    def _count_text(n, h):
-        return f"{h} of {n}" if h else str(n)          # how many are on this machine, of all
+    def _count_text(self, n, h):
+        if not h:                                       # how many are on this machine, of all
+            return str(n)
+        return f"{h}/{n}" if self.compact else f"{h} of {n}"
 
     def _on_system(self, _e=None):
         sel = self.sys_tree.selection()
@@ -995,6 +1024,12 @@ class LibraryApp(tk.Tk):
         if not self.lib:
             return
         lib = self.lib
+        if self.compact:                  # one system chosen: its name in every row only takes room
+            cols = ("fav", "title", "size", "status") if self.system_sel != ALL else \
+                   ("fav", "title", "system", "size", "status")
+            if tuple(self.tree.cget("displaycolumns")) != cols:
+                self.tree.configure(displaycolumns=cols)
+                self.after_idle(self._fit_list_columns)
         flt = self.v_filter.get()
         words = [w for w in self.v_search.get().lower().split() if w]
         keys = [k for k in lib.all_keys() if self._matches(k, flt, words)]
@@ -1379,7 +1414,7 @@ class LibraryApp(tk.Tk):
             self.space_label.config(text=f"{lib.local_roms} isn't reachable.")
 
     def set_status(self, text):
-        self.status.config(text=text)
+        self.status_marquee.set(text)                # cut to fit, scrolled through if it's long
 
     POLL_BUDGET = 0.05            # seconds of background events per tick; the window stays responsive
 

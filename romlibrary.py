@@ -48,6 +48,7 @@ SYSTEMS = {
     "megacd": "Mega-CD", "n3ds": "Nintendo 3DS", "n64": "Nintendo 64", "nds": "Nintendo DS",
     "neogeo": "Neo Geo", "neogeocd": "Neo Geo CD", "nes": "NES", "ngp": "Neo Geo Pocket",
     "ngpc": "Neo Geo Pocket Color", "pcengine": "PC Engine / TurboGrafx-16", "pcfx": "PC-FX",
+    "pcenginecd": "PC Engine CD / TurboGrafx-CD",
     "primehack": "PrimeHack", "ps2": "PlayStation 2", "ps3": "PlayStation 3", "ps4": "PlayStation 4",
     "psp": "PSP", "psvita": "PS Vita", "psx": "PlayStation", "saturn": "Saturn", "sega32x": "32X",
     "segacd": "Sega CD", "sg-1000": "SG-1000", "snes": "SNES", "switch": "Switch",
@@ -73,6 +74,16 @@ ALIASES = {
     "7800": "atari7800", "ngcd": "neogeocd", "neogeo pocket": "ngp", "neogeo pocket color": "ngpc",
     "ws": "wonderswan", "wsc": "wonderswancolor", "vb": "virtualboy", "gameboy": "gb",
     "gameboy advance": "gba", "gameboy color": "gbc", "game boy colour": "gbc", "wiiware": "wii",
+    "tg-cd": "pcenginecd", "tgcd": "pcenginecd", "turbografx cd": "pcenginecd", "pce-cd": "pcenginecd",
+    "pcecd": "pcenginecd", "pc engine cd": "pcenginecd",
+}
+# shorter names where the screen is small (the Steam Deck); the usual ones elsewhere
+SHORT_NAMES = {
+    "gba": "GB Advance", "gbc": "GB Color", "genesis": "Genesis", "ngp": "NG Pocket", "ngpc": "NGP Color",
+    "pcengine": "PC Engine", "pcenginecd": "PC Engine CD", "wonderswancolor": "WonderSwan C.",
+    "atarijaguarcd": "Jaguar CD", "atarijaguar": "Jaguar", "atarilynx": "Lynx", "n3ds": "3DS",
+    "nds": "DS", "n64": "N64", "ps2": "PS2", "ps3": "PS3", "ps4": "PS4", "psx": "PS1",
+    "c64": "C64", "sega32x": "32X", "fbneo": "FB Neo", "model2": "Model 2", "model3": "Model 3",
 }
 _SQUASH = re.compile(r"[\s_\-\.]+")
 _SQUASHED_ALIASES = {}
@@ -102,8 +113,10 @@ def canonical(folder: str) -> str:
     return f
 
 
-def system_name(folder: str) -> str:
+def system_name(folder: str, short: bool = False) -> str:
     c = canonical(folder)
+    if short and c in SHORT_NAMES:
+        return SHORT_NAMES[c]
     return SYSTEMS.get(c, folder)
 
 
