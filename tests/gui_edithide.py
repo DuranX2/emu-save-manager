@@ -53,7 +53,7 @@ dlg.vars["title"].set("Alpha Prime: Director's Cut")
 dlg.vars["genre"].set("")                                        # emptied: removed
 dlg.desc.delete("1.0", "end"); dlg.desc.insert("1.0", "My own description.")
 dlg.save()
-ok(pump(15, lambda: app.status.cget("text").startswith("Information saved")), app.status.cget("text"))
+ok(pump(15, lambda: app.status_marquee.text.startswith("Information saved")), app.status_marquee.text)
 rec = app.meta.get(A)
 ok(rec["title"] == "Alpha Prime: Director's Cut" and rec["desc"] == "My own description." and "genre" not in rec, rec)
 ok(sorted(rec["edited"]) == ["desc", "genre", "title"], rec.get("edited"))
@@ -81,8 +81,8 @@ app.tree.selection_set([B, D]); app._update_selection(); pump(0.2)
 labels = [t for t, _f in libpad.game_items(app, [B, D])]
 ok("Hide" in labels, labels)
 app.toggle_hidden()
-ok(pump(15, lambda: app.lib.is_hidden(B) and app.lib.is_hidden(D) and "hidden" in app.status.cget("text")),
-   app.status.cget("text"))
+ok(pump(15, lambda: app.lib.is_hidden(B) and app.lib.is_hidden(D) and "hidden" in app.status_marquee.text),
+   app.status_marquee.text)
 pump(0.3)
 ok(sorted(app.tree.get_children()) == sorted([A, Cc]), sorted(app.tree.get_children()))
 ok("gba" not in app.sys_tree.get_children(), "a system with only hidden games leaves the list")

@@ -74,10 +74,10 @@ shot("library-bios.png")
 
 # 2. selecting a system explains its BIOS
 app.sys_tree.selection_set("ps2"); pump(app, 0.3)
-assert "not in your BIOS Vault" in app.status.cget("text"), app.status.cget("text")
+assert "not in your BIOS Vault" in app.status_marquee.text, app.status_marquee.text
 app.sys_tree.selection_set("psx"); pump(app, 0.3)
-assert "copied in when you check out" in app.status.cget("text"), app.status.cget("text")
-print("2. status line:", app.status.cget("text"))
+assert "copied in when you check out" in app.status_marquee.text, app.status_marquee.text
+print("2. status line:", app.status_marquee.text)
 
 # 3. checking out a PlayStation game copies the BIOS into EmuDeck's bios folder
 app.tree.selection_set(["psx/Castle Quest (USA).chd"]); pump(app, 0.2)
@@ -85,7 +85,7 @@ app.check_out()
 assert wait(app, lambda: (emu_bios / "scph5501.bin").is_file(), 40), list(emu_bios.iterdir())
 assert (emu_bios / "scph5501.bin").read_bytes() == ps1
 assert wait(app, lambda: badge("psx") == "✔", 20), badge("psx")
-assert wait(app, lambda: "Copied the BIOS" in app.status.cget("text") or True)
+assert wait(app, lambda: "Copied the BIOS" in app.status_marquee.text or True)
 print("3. checkout copied the BIOS:", sorted(p.name for p in emu_bios.iterdir()), "| badge:", badge("psx"))
 
 # 4. with the setting off, nothing is copied
