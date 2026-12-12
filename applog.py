@@ -218,9 +218,24 @@ class Watchdog:
                 w = stack.pop()
                 n += 1
                 stack.extend(w.winfo_children())
+            items = 0
+            stack = [self.root]
+            while stack:
+                w = stack.pop()
+                stack.extend(w.winfo_children())
+                if w.winfo_class() == "Canvas":
+                    items += len(w.find_all())
             images = len(self.root.tk.splitlist(self.root.tk.call("image", "names")))
             timers = len(self.root.tk.splitlist(self.root.tk.call("after", "info")))
-            return f"window: {n} widgets, {images} pictures, {timers} timers"
+            out = f"window: {n} widgets, {items} drawn items, {images} pictures, {timers} timers"
+            try:
+                import gamepad
+                pt = gamepad.press_timer.stats()
+                if pt:
+                    out += f"; {pt}"
+            except Exception:  # noqa
+                pass
+            return out
         except Exception:  # noqa - a nicety
             return ""
 
@@ -271,6 +286,49 @@ class Watchdog:
         out["(programs it started, e.g. rclone)"] = tm.children_user + tm.children_system
         return out
 
+    _sys_before = None
+
+    def _system(self) -> str:
+        """The whole machine over the interval (Linux): CPU busy and waiting on disks, and the
+        programs using most CPU (the window system, Steam, rclone...): a slow-down that isn't in
+        this app shows up here."""
+        try:
+            with open("/proc/stat") as fh:
+                f = [int(x) for x in fh.readline().split()[1:8]]
+            procs = {}
+            for d in os.listdir("/proc"):
+                if not d.isdigit():
+                    continue
+                try:
+                    with open(f"/proc/{d}/stat") as fh:
+                        raw = fh.read()
+                    name = raw[raw.index("(") + 1:raw.rindex(")")]
+                    parts = raw[raw.rindex(")") + 2:].split()
+                    procs[int(d)] = (name, int(parts[11]) + int(parts[12]))
+                except (OSError, ValueError, IndexError):
+                    continue
+        except (OSError, ValueError):
+            return ""
+        before, self._sys_before = self._sys_before, (f, procs, time.monotonic())
+        if before is None:
+            return ""
+        f0, p0, t0 = before
+        d = [a - b for a, b in zip(f, f0)]
+        total = sum(d) or 1
+        busy = 100 * (total - d[3] - d[4]) / total
+        iowait = 100 * d[4] / total
+        ticks = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+        wall = max(time.monotonic() - t0, 0.5)
+        use = []
+        for pid, (name, t) in procs.items():
+            if pid in p0 and p0[pid][0] == name:
+                pct = (t - p0[pid][1]) / ticks / wall * 100
+                if pct >= 2:
+                    use.append((pct, name))
+        use.sort(reverse=True)
+        top = ", ".join(f"{n} {p:.0f}%" for p, n in use[:6])
+        return f"system: CPU {busy:.0f}% busy, {iowait:.0f}% waiting on disks" + (f"; top: {top}" if top else "")
+
     def _health(self, cpu_before, wall):
         wall = max(wall, 0.5)
         cpu = self._thread_cpu()
@@ -290,7 +348,8 @@ class Watchdog:
         except Exception:  # noqa - a nicety
             extra = ""
         counts = getattr(self, "tk_counts", "")
-        extra = "; ".join(x for x in (counts, extra) if x)
+        system = self._system() if sys.platform.startswith("linux") else ""
+        extra = "; ".join(x for x in (counts, extra, system) if x)
         log.info("Health: memory %s, %d threads; CPU over %.0f s: %s%s", rss or "?", threading.active_count(),
                  wall, ", ".join(busy) or "idle", f"; {extra}" if extra else "")
         flush()

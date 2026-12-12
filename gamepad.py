@@ -288,6 +288,70 @@ def default_backend():
 # ---------------------------------------------------------------------------
 # Tk glue
 # ---------------------------------------------------------------------------
+SLOW_PRESS = 0.35            # a press whose result takes longer than this to appear is logged
+_plog = None
+
+
+def _press_log():
+    global _plog
+    if _plog is None:
+        import logging
+        _plog = logging.getLogger("esm")
+    return _plog
+
+
+class PressTimer:
+    """How long a controller press takes to show: waiting for the poll, the app's handling, and
+    Tk drawing the result (which the sampling profiler can't see: it's in Tk's C code, or in the
+    window system). Slow ones go to the log; stats() gives a summary for the health line."""
+
+    def __init__(self):
+        self.n = 0
+        self.slow = 0
+        self.worst = 0.0
+        self.tick_late = 0.0         # the longest gap between two polls (should be ~POLL_MS)
+        self.depth = 0               # presses being handled (a question box nests them)
+        self.nested = False          # a poll ran inside the handling: it opened a question box
+
+    def stats(self) -> str:
+        out = (f"presses: {self.n}, slow {self.slow}, worst {self.worst:.2f} s; "
+               f"polls late up to {self.tick_late:.2f} s") if self.n or self.tick_late > 0.2 else ""
+        self.n = self.slow = 0
+        self.worst = self.tick_late = 0.0
+        return out
+
+    def run(self, widget, callback, action, pressed_at):
+        t0 = time.monotonic()
+        self.depth += 1
+        if self.depth == 1:
+            self.nested = False
+        try:
+            callback(action)
+        finally:
+            self.depth -= 1
+            t1 = time.monotonic()
+            if self.depth == 0 and self.nested:
+                return               # it waited for the person to answer a question: not slowness
+
+            def drawn():
+                t2 = time.monotonic()
+                total = t2 - pressed_at
+                self.n += 1
+                self.worst = max(self.worst, total)
+                if total >= SLOW_PRESS:
+                    self.slow += 1
+                    _press_log().warning(
+                        "Slow response to %s: %.2f s (before handling %.2f s, handling %.2f s, "
+                        "drawing %.2f s)", action, total, t0 - pressed_at, t1 - t0, t2 - t1)
+            try:
+                widget.after_idle(lambda: widget.after(0, drawn))   # after Tk's redraw has run
+            except Exception:  # noqa - the window closed
+                pass
+
+
+press_timer = PressTimer()
+
+
 class Navigator:
     """Polls a controller and listens to keys on `widget`'s window; calls callback(action).
     Only acts while the window has focus. stop() when the window goes away."""
@@ -297,7 +361,7 @@ class Navigator:
     def __init__(self, widget, callback, backend="auto", keys=True):
         Navigator.active.add(self)
         self.widget = widget
-        self.router = Router(callback)
+        self.router = Router(self._timed(callback))
         self.backend = default_backend() if backend == "auto" else backend
         self.held = set()
         self.since = {}               # action -> (pressed at, last repeat)
@@ -309,6 +373,11 @@ class Navigator:
         self._after = None
         if self.backend is not None:
             self._after = widget.after(POLL_MS, self._tick)
+
+    def _timed(self, callback):
+        def run(action):
+            press_timer.run(self.widget, callback, action, getattr(self, "_polled_at", time.monotonic()))
+        return run
 
     @property
     def controller_name(self):
@@ -366,6 +435,14 @@ class Navigator:
         except Exception:  # noqa - window closed
             self.running = False
             return
+        now = time.monotonic()
+        last = getattr(self, "_last_tick", None)
+        if press_timer.depth:
+            press_timer.nested = True
+            last = None                  # polls inside a question box: not lateness
+        if last is not None:
+            press_timer.tick_late = max(press_timer.tick_late, now - last)
+        self._last_tick = self._polled_at = now
         try:
             held = self.backend.poll() if self.enabled else set()
             if not self._focused():
