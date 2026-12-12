@@ -64,7 +64,9 @@ run_state = json.loads((T / "home/.emu_save_manager/logs/save_manager.run.json")
 ok(run_state["state"] == "closed", "a normal close is written down")
 
 # 3 when to send by itself --------------------------------------------------------------------
-ok("didn't close normally" in logsend.needs_auto_send(), "an unclean run asks for a send")
+ok(logsend.needs_auto_send() == "", "first check: what's already in the logs is old news")
+run("kill"); run("clean")
+ok("didn't close normally" in logsend.needs_auto_send(), "an unclean run since then asks for a send")
 
 
 class FakeRunner:
@@ -103,6 +105,9 @@ with zipfile.ZipFile(zips[0]) as z:
 latest = machines[0] / "latest"
 ok((latest / "emu_rom_library/library.log").is_file() and (latest / "system.txt").is_file(), "plain copies")
 ok("topsecret" not in (latest / "emu_rom_library/library.log").read_text(), "plain copy scrubbed")
+(T / "home/.emu_save_manager/logs/autosync.old.log").write_text("old\n")
+logsend.send(cfg, runner=FakeRunner())
+ok(not (latest / "emu_save_manager/autosync.old.log").exists(), "old logs only in the zip")
 ok("Last run of save_manager: closed" in (latest / "system.txt").read_text(), "system.txt has how runs ended")
 ok(logsend.needs_auto_send() == "", "nothing new since the send")
 with open(lib_logs / "library.log", "a") as f:

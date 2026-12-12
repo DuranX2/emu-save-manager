@@ -76,6 +76,12 @@ def _mtime(p) -> float:
         return 0.0
 
 
+def _is_current(p: Path) -> bool:
+    """Today's log, not a rotated (.log.1) or old (.old.log) copy: those are in the zip only."""
+    n = p.name.lower()
+    return not (re.search(r"\.log\.\d+$", n) or n.endswith(".old.log"))
+
+
 def _arcname(p: Path) -> str:
     parent = p.parent.name
     app = {"logs": p.parent.parent.name.lstrip(".")}.get(parent, parent)
@@ -163,9 +169,10 @@ def bundle(dest_dir=LOCAL_DIR, note: str = ""):
             text = scrub(data.decode("utf-8", "replace"))
             arc = _arcname(p)
             z.writestr(arc, text)
-            out = plain / arc
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(text, encoding="utf-8")
+            if _is_current(p):
+                out = plain / arc
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text(text, encoding="utf-8")
     old = sorted(dest_dir.glob("logs-*.zip"), key=_mtime, reverse=True)[KEEP_LOCAL:]
     for o in old:                       # only bundles this module made
         try:
@@ -207,13 +214,18 @@ def send(cfg: dict = None, log=None, note: str = "", runner=None) -> tuple:
             if not exe or not Path(exe).is_file():
                 return False, "rclone isn't available, so the logs can't be sent."
             runner = cs.RcloneRunner(exe, c.get("config", ""), lambda *_: None)
+        t0 = time.monotonic()
         zpath, plain = bundle(note=note)
         dest = cloud_path(cfg)
+        t1 = time.monotonic()
         try:
             code, out = runner.capture(["copyto", str(zpath), f"{dest}/{zpath.name}"], timeout=300)
+            t2 = time.monotonic()
             if code != 0:
                 return False, "Sending the logs failed: " + (out.strip().splitlines() or ["rclone error"])[-1]
-            code, out = runner.capture(["copy", str(plain), f"{dest}/{LATEST}"], timeout=300)
+            code, out = runner.capture(["copy", str(plain), f"{dest}/{LATEST}", "--transfers", "8",
+                                        "--checkers", "8"], timeout=300)
+            t3 = time.monotonic()
             if code != 0:
                 return False, "The zip was sent, but the plain copy failed: " + \
                        (out.strip().splitlines() or ["rclone error"])[-1]
@@ -222,7 +234,8 @@ def send(cfg: dict = None, log=None, note: str = "", runner=None) -> tuple:
         _save_state({"sent": time.time(), "marks": _marks()})
         try:
             import applog
-            applog.log.info("Logs sent to %s (%s)", dest, zpath.name)
+            applog.log.info("Logs sent to %s (%s): bundle %.1f s, zip %.1f s, plain copies %.1f s",
+                            dest, zpath.name, t1 - t0, t2 - t1, t3 - t2)
         except Exception:  # noqa
             pass
         return True, f"Logs sent: {where_text(cfg)} — {zpath.name}, plain copies in {LATEST}/."
@@ -271,7 +284,11 @@ def _marks() -> dict:
 def needs_auto_send() -> str:
     """Why the logs should go up now ('' if they needn't): a crash log, an error, a freeze or a
     run that didn't close normally written since the last send."""
-    marks = _load_state().get("marks", {})
+    state = _load_state()
+    if "marks" not in state:          # first time: what's in the logs already is old news
+        _save_state({"marks": _marks()})
+        return ""
+    marks = state["marks"]
     for p in log_files():
         if p.suffix != ".log":
             continue
@@ -350,6 +367,11 @@ def send_soon(root=None, cfg: dict = None, delay_ms=8000, on_done=None):
 def send_in_background(root, cfg=None, on_done=None, note=""):
     """For the menu entry: send now (whatever the logs say), report on the window thread."""
     result = []
+    if _sending.locked() and hasattr(root, "set_status"):
+        try:
+            root.set_status("Already sending the logs (started by itself); this one follows…")
+        except Exception:  # noqa
+            pass
 
     def work():
         with _sending:

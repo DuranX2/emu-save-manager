@@ -608,6 +608,7 @@ class LibraryApp(tk.Tk):
         self.set_status("Sending the logs…")
 
         def done(ok, msg):
+            self.set_status("Logs sent." if ok else "The logs weren't sent.")
             (messagebox.showinfo if ok else messagebox.showwarning)("Send logs", msg, parent=self)
         logsend.send_in_background(self, None, done)
 
