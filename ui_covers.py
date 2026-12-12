@@ -724,6 +724,8 @@ class ArtworkDialog(tk.Toplevel):
         btns.grid(row=r, column=0, columnspan=3, sticky="e", pady=(10, 0))
         ttk.Button(btns, text="Close", command=self.close).pack(side="right")
         ttk.Button(btns, text="Open log", command=app.open_log).pack(side="right", padx=(0, 6))
+        if hasattr(app, "send_logs"):
+            ttk.Button(btns, text="Send logs", command=app.send_logs).pack(side="right", padx=(0, 6))
         self.stop_btn = ttk.Button(btns, text="Stop", command=app.stop_scrape)
         self.stop_btn.pack(side="right", padx=(0, 8))
         self.start_btn = ttk.Button(btns, text="Start", command=self.start)

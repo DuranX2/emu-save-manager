@@ -387,6 +387,7 @@ def library_items(app):
     items = [("Refresh", a.refresh), ("Check-up…", a.open_checkup), ("BIOS…", a.open_bios),
              ("Artwork…", a.open_artwork), ("Settings…", a.open_settings),
              ("Check for updates…", getattr(a, "open_updates", None)), ("Open log folder", a.open_log),
+             ("Send logs to the cloud", getattr(a, "send_logs", None)),
              ("List view" if a.view == "covers" else "Covers view", "view")]
     items = [(t, f) for t, f in items if f is not None]
     jobs = transfer_items(a)

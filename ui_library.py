@@ -115,6 +115,11 @@ class LibraryApp(tk.Tk):
         self.watchdog = applog.Watchdog(self)
         self.watchdog.extra = self._health_extra         # Library numbers in the health line
         self.watchdog.start()
+        try:
+            import logsend                              # logs from a recent crash go to the cloud
+            logsend.send_soon(self)
+        except Exception:  # noqa
+            pass
         self._draw_pending = None
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         self.compact = sh < 900
@@ -596,6 +601,15 @@ class LibraryApp(tk.Tk):
 
     def quit_for_update(self):
         self.destroy()
+
+    def send_logs(self):
+        """Both apps' logs (credentials removed) to Cloud Sync's storage, readable on another machine."""
+        import logsend
+        self.set_status("Sending the logs…")
+
+        def done(ok, msg):
+            (messagebox.showinfo if ok else messagebox.showwarning)("Send logs", msg, parent=self)
+        logsend.send_in_background(self, None, done)
 
     def open_log(self):
         """The folder with the log file (what the Library did, and any freeze it noticed)."""

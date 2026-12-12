@@ -314,7 +314,8 @@ class MainPad(PadBase):
                  ("RetroArch Save Manager…", a.open_ra_saves),
                  ("ROM Library…", getattr(a, "open_library", None)),
                  ("BIOS Vault…", a.open_bios_vault),
-                 ("Check for updates…", getattr(a, "open_updates", None))]
+                 ("Check for updates…", getattr(a, "open_updates", None)),
+                 ("Send logs to the cloud", getattr(a, "send_logs", None))]
         # the main window's other buttons, so the controller reaches all of them
         more = [("Locations…", getattr(a, "edit_locations", None)),
                 ("Open the save folder", getattr(a, "open_save_folder", None)),

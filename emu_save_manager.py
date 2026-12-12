@@ -689,8 +689,9 @@ class App(tk.Tk):
         try:
             import applog
             applog.catch_crashes(self)              # errors in the window go to the log
+            self.watchdog = applog.Watchdog(self).start()   # stalls and health lines, as in the Library
         except Exception:  # noqa
-            pass
+            self.watchdog = None
         self.title(APP_NAME)
         self.geometry("1120x700")
         self.minsize(920, 580)
@@ -719,6 +720,7 @@ class App(tk.Tk):
         self._start_updates()
         self.after(2500, self._ensure_watcher)
         self.after(1500, self._steam_art)
+        self._auto_send_logs()
 
     def _start_controller(self):
         """Controller navigation in this window (and its questions). Off with "controller": false."""
@@ -764,6 +766,25 @@ class App(tk.Tk):
     def open_updates(self):
         if self.updates is not None:
             self.updates.open_dialog()
+
+    def _auto_send_logs(self):
+        """After a crash, error or freeze (in either app) since the last send, the logs go to the cloud."""
+        try:
+            import logsend
+            logsend.send_soon(self, self.cfg, on_done=lambda ok, msg: ok and self.set_status(
+                "The logs from a recent problem were sent to the cloud."))
+        except Exception:  # noqa - never stop the app for this
+            pass
+
+    def send_logs(self):
+        """Both apps' logs (credentials removed) to Cloud Sync's storage, readable on another machine."""
+        import logsend
+        self.set_status("Sending the logs…")
+
+        def done(ok, msg):
+            self.set_status("Logs sent." if ok else "The logs weren't sent.")
+            (messagebox.showinfo if ok else messagebox.showwarning)("Send logs", msg, parent=self)
+        logsend.send_in_background(self, self.cfg, done)
 
     def quit_for_update(self):
         """Close every window so the installer can replace the program."""
@@ -914,6 +935,7 @@ class App(tk.Tk):
         self.progress = ttk.Progressbar(bottom, length=260, maximum=100)
         self.progress.pack(side="right")
         ttk.Button(bottom, text="Updates…", command=self.open_updates).pack(side="right", padx=(0, 10))
+        ttk.Button(bottom, text="Send logs", command=self.send_logs).pack(side="right", padx=(0, 6))
         self.version_label = ttk.Label(bottom, foreground="#666")
         self.version_label.pack(side="right", padx=(0, 6))
 
@@ -1288,8 +1310,9 @@ class App(tk.Tk):
         f.pack(fill="both", expand=True)
         ttk.Label(f, wraplength=640, justify="left",
                   text="The ROM Library closed straight away. This is what it reported; the full "
-                       "logs are in ~/.emu_rom_library/logs. Updates… (here, bottom right) can install "
-                       "a fixed version.").pack(anchor="w")
+                       "logs are in ~/.emu_rom_library/logs. Send logs puts them in your cloud storage "
+                       "(done by itself too when Cloud Sync is set up). Updates… can install a fixed "
+                       "version.").pack(anchor="w")
         t = tk.Text(f, width=96, height=18, wrap="none", font="TkFixedFont")
         t.insert("1.0", report)
         t.configure(state="disabled")
@@ -1298,9 +1321,11 @@ class App(tk.Tk):
         b.pack(fill="x")
         ttk.Button(b, text="Close", command=d.destroy).pack(side="right")
         ttk.Button(b, text="Updates…", command=self.open_updates).pack(side="right", padx=6)
+        ttk.Button(b, text="Send logs", command=self.send_logs).pack(side="right")
         ttk.Button(b, text="Open log folder",
                    command=lambda: open_folder(Path.home() / ".emu_rom_library" / "logs")).pack(side="right")
         self.crash_dialog = d
+        self._auto_send_logs()
         return d
 
     def open_cloud(self):
@@ -1425,6 +1450,8 @@ if __name__ == "__main__":
         import applog
         applog.setup(Path.home() / ".emu_save_manager", "save_manager")
         applog.catch_crashes()
+        import updater
+        applog.log.info("Save Manager %s starting on %s", updater.current_version() or "(dev)", SYSTEM)
     except Exception:  # noqa - logging must never stop the app
         pass
     App().mainloop()

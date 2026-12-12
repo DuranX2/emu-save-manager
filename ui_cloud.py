@@ -228,6 +228,7 @@ class CloudSyncDialog(tk.Toplevel):
         iv.bind("<<ComboboxSelected>>", lambda e: self.toggle_auto(changed_interval=True))
         ttk.Label(r1, text="minutes").pack(side="left")
         ttk.Button(r1, text="Open sync log", command=self.open_log).pack(side="right")
+        ttk.Button(r1, text="Send logs", command=self.send_logs).pack(side="right", padx=(0, 6))
         r2 = ttk.Frame(auto)
         r2.pack(fill="x", pady=(6, 0))
         ex = self.cfg.get("exit_sync") or {}
@@ -238,6 +239,9 @@ class CloudSyncDialog(tk.Toplevel):
                         command=self.toggle_exit).pack(side="left", padx=(6, 0))
         ttk.Checkbutton(r2, text="EmulationStation (ES-DE) closes", variable=self.v_exit_fe,
                         command=self.toggle_exit).pack(side="left", padx=(10, 0))
+        self.v_logsend = tk.BooleanVar(value=bool(self.app.cfg.get("logs", {}).get("auto_send", True)))
+        ttk.Checkbutton(r2, text="Send logs after a crash", variable=self.v_logsend,
+                        command=self.toggle_logsend).pack(side="right")   # to "Emulator Save Manager logs"
         self.auto_status = ttk.Label(body, text="", foreground="#1f5fa8", padding=(12, 2))
         self.auto_status.pack(anchor="w")
 
@@ -581,6 +585,17 @@ class CloudSyncDialog(tk.Toplevel):
             self.v_exit_fe.set(bool(old.get("frontend")))
             messagebox.showerror("Sync on exit", str(ex), parent=self)
         self.after(1500, self._refresh_auto)
+
+    def toggle_logsend(self):
+        self.app.cfg.setdefault("logs", {})["auto_send"] = bool(self.v_logsend.get())
+        self.app.save_cfg()
+
+    def send_logs(self):
+        import logsend
+
+        def done(ok, msg):
+            (messagebox.showinfo if ok else messagebox.showwarning)("Send logs", msg, parent=self)
+        logsend.send_in_background(self, self.app.cfg, done)
 
     def open_log(self):
         autosync.LOG_FILE.parent.mkdir(parents=True, exist_ok=True)

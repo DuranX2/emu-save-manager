@@ -5,6 +5,9 @@ stops responding.
   setup(folder, name)        logging to <folder>/logs/<name>.log (1 MB, 3 old copies kept)
   catch_crashes(name)        write any error that would end the program (or a Tk callback, or a
                              thread) to the log, and hard crashes (segfaults) to <name>-crash.log
+  previous_run()             how the last run of this app ended ("clean", "unclean" or ""): setup()
+                             notes each start and close in <name>.run.json, so a crash or a kill
+                             (one that left no traceback) is noticed and logged at the next start
   Watchdog(root).start()     if the Tk window hasn't handled events for FREEZE_SECONDS, write
                              every thread's stack to the log once (and how long it lasted when it
                              recovers), so a freeze can be found from the log afterwards
@@ -12,9 +15,12 @@ stops responding.
 Never logs credentials: callers log what happened, not command lines with passwords.
 """
 
+import atexit
 import faulthandler
+import json
 import logging
 import os
+import signal
 import sys
 import traceback
 import logging.handlers
@@ -27,10 +33,12 @@ SLOW_SECONDS = 2.5        # a shorter stall: log where the window was busy (at m
 SLOW_EVERY = 20
 SAMPLE_SECONDS = 0.1      # how often the window's thread is sampled (a tiny profiler, always on)
 REPORT_SECONDS = 30       # how often a busy window says where its time went
-HEALTH_SECONDS = 300      # how often memory, threads and CPU are written down
+HEALTH_SECONDS = 60       # how often memory, threads, CPU and window objects are written down
 _HERE = os.path.dirname(os.path.abspath(__file__))
 log = logging.getLogger("esm")
 _file = None
+_run_file = None
+_previous = ""
 
 
 def setup(folder, name) -> Path:
@@ -49,11 +57,74 @@ def setup(folder, name) -> Path:
         _file = path
     except OSError:
         pass
+    _note_start(d / f"{name}.run.json")
     return path
 
 
 def log_path():
     return _file
+
+
+def previous_run() -> str:
+    """"unclean" when this app's last run never reached a normal close (a crash, a kill, the
+    system ending it); "clean" when it closed normally; "" when unknown (first run)."""
+    return _previous
+
+
+def _note_start(run_file):
+    """Read how the last run ended, then mark this one as running until it closes."""
+    global _run_file, _previous
+    if _run_file is not None:
+        return
+    try:
+        old = json.loads(Path(run_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = None
+    if isinstance(old, dict):
+        if old.get("state") == "running":
+            _previous = "unclean"
+            log.warning("The last run (started %s, pid %s) didn't close normally: it crashed, was "
+                        "killed or the system ended it. Its last health line above shows memory then.",
+                        old.get("started", "?"), old.get("pid", "?"))
+        else:
+            _previous = "clean"
+            if old.get("state") == "terminated":
+                log.info("The last run was ended by the system (%s).", old.get("how", "a signal"))
+    _run_file = Path(run_file)
+    _write_run("running", started=time.strftime("%Y-%m-%d %H:%M:%S"))
+    atexit.register(_write_run, "closed")
+    if hasattr(signal, "SIGTERM") and threading.current_thread() is threading.main_thread():
+        try:
+            prev = signal.getsignal(signal.SIGTERM)
+            if prev in (signal.SIG_DFL, None):
+                signal.signal(signal.SIGTERM, _on_term)
+        except (ValueError, OSError):
+            pass
+
+
+_run_info = {}
+
+
+def _write_run(state, **extra):
+    if _run_file is None:
+        return
+    _run_info.update(extra, state=state, pid=os.getpid())
+    if state != "running":
+        _run_info["ended"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        tmp = _run_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_run_info), encoding="utf-8")
+        os.replace(tmp, _run_file)
+    except OSError:
+        pass
+
+
+def _on_term(signum, frame):
+    """Asked to stop (Steam closing the app, a shutdown): note it, then stop as before."""
+    log.info("Stopped by the system (SIGTERM).")
+    flush()
+    _write_run("terminated", how="SIGTERM")
+    os._exit(128 + signum)
 
 
 _crash_file = None
@@ -129,11 +200,29 @@ class Watchdog:
 
     def _tick(self):
         self.beat = time.monotonic()
+        if self.beat - getattr(self, "_counted", 0) >= HEALTH_SECONDS - 1:
+            self._counted = self.beat
+            self.tk_counts = self._count_tk()
         if self.running:
             try:
                 self._after = self.root.after(1000, self._tick)
             except Exception:  # noqa
                 self.running = False
+
+    def _count_tk(self) -> str:
+        """Widgets, pictures and pending timers in the window (on its own thread): a number that
+        keeps climbing between health lines is a leak."""
+        try:
+            n, stack = 0, [self.root]
+            while stack:
+                w = stack.pop()
+                n += 1
+                stack.extend(w.winfo_children())
+            images = len(self.root.tk.splitlist(self.root.tk.call("image", "names")))
+            timers = len(self.root.tk.splitlist(self.root.tk.call("after", "info")))
+            return f"window: {n} widgets, {images} pictures, {timers} timers"
+        except Exception:  # noqa - a nicety
+            return ""
 
     def _slow(self, idle):
         """The window is busy for a few seconds: note where (only the window's thread)."""
@@ -200,6 +289,8 @@ class Watchdog:
             extra = self.extra() if callable(getattr(self, "extra", None)) else ""
         except Exception:  # noqa - a nicety
             extra = ""
+        counts = getattr(self, "tk_counts", "")
+        extra = "; ".join(x for x in (counts, extra) if x)
         log.info("Health: memory %s, %d threads; CPU over %.0f s: %s%s", rss or "?", threading.active_count(),
                  wall, ", ".join(busy) or "idle", f"; {extra}" if extra else "")
         flush()

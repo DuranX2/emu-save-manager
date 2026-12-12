@@ -35,6 +35,7 @@ Keep all `.py` files in this folder together and run:
 | `biosdb.py`, `biosdb_data.py` | identify BIOS files by content (PS2 version record, libretro fingerprints) - no GUI |
 | `biosvault.py`, `biostargets.py` | BIOS Vault: store, cloud sync, find emulator BIOS folders, install - no GUI |
 | `applog.py` | the apps' log file and the watchdog that records a window that stops responding |
+| `logsend.py` | puts both apps' logs (credentials removed) in the cloud, by hand or by itself after a crash |
 | `gamebios.py` | BIOS sets MAME wants beside the games (Game.com's `gamecom.zip`): recognised by contents, built and installed into games folders |
 | `ui_biosvault.py` | BIOS Vault window |
 | `tools/build_bios_db.py` | regenerates `biosdb_data.py` from libretro's System.dat |
@@ -420,6 +421,17 @@ its `--rom-library` launch option or its name).
   It records start-up, artwork look-ups (progress, uploads to the library, errors), and - if the
   window ever stops responding for 10 seconds - what every part of the app was doing at that
   moment. **Artwork… ▸ Open log** (or **Open log folder** in the controller's Y menu) opens it.
+- **Send logs to the cloud** (both apps: the Y menu, **Send logs** in the Save Manager's bottom bar,
+  Artwork…, Cloud Sync and the "ROM Library closed" window): both apps' logs, with passwords, tokens
+  and keys blanked out, go to `Emulator Save Manager logs/<this machine>/` in Cloud Sync's storage:
+  a dated zip and plain copies in `latest/`. On OneDrive that's readable on the PC straight from its
+  OneDrive folder, so there's no need to switch the Steam Deck to Desktop Mode to fetch a log. After a
+  crash, an error, a freeze or a run that didn't close normally, the logs are sent by themselves at
+  the next start (Cloud Sync ▸ "Send logs after a crash" turns that off). Only the
+  apps' own logs are sent: no saves, settings or rclone config.
+- **Health lines** (both apps, every minute): memory, threads, CPU per thread and the number of
+  widgets, pictures and timers in the window, so a slow-down that builds up over minutes shows
+  which number climbed. Each app also notes in `<app>.run.json` whether its last run closed normally.
 - **Show: Missing cover / Missing information** lists the games without a cover picture (or
   without a description), to fill in by hand; a game leaves the list once it gets one. EmuDeck's
   own `desktop`, `cloud`, `emulators`, `remoteplay` and `generic-applications` folders in
