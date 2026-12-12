@@ -190,5 +190,39 @@ for f in sorted(Path(ROOT).glob("ui_*.py")) + [Path(ROOT) / "emu_save_manager.py
 ok(not gaps, gaps)
 print("6. every double-click action also answers A (Return): ok")
 
+# 7. a question opened BY a controller press (a menu item's "Add to library?") answers the
+#    controller too: polling goes on inside the box's own event loop. Holding A from the press
+#    that opened it doesn't answer it.
+answers, early = [], []
+pad.menu = None
+pad._ok = lambda: answers.append(messagebox.askokcancel("Add to library", "Copy 1 game?", parent=root))
+root.focus_force(); pump(0.3)
+
+
+def rescue():                                         # without the fix nothing answers: close it
+    try:
+        root.tk.eval("if {[winfo exists .__tk__messagebox]} {.__tk__messagebox.cancel invoke}")
+    except tk.TclError:
+        pass
+
+
+def at(ms, f):
+    root.after(ms, f)
+
+
+# everything is booked before the box opens: it runs its own event loop until answered
+at(0, lambda: be.held.add("ok"))                     # opens the box; A stays held 0.8 s
+at(800, lambda: (early.append(list(answers)), be.held.discard("ok")))
+at(1000, lambda: be.held.add("right")); at(1090, lambda: be.held.discard("right"))
+at(1300, lambda: be.held.add("ok")); at(1390, lambda: be.held.discard("ok"))      # Cancel
+at(2300, lambda: be.held.add("ok")); at(2400, lambda: be.held.discard("ok"))      # open again
+at(2800, lambda: be.held.add("ok")); at(2890, lambda: be.held.discard("ok"))      # OK
+at(4500, rescue); at(5000, rescue)
+pump(6)
+ok(early == [[]], f"holding A doesn't answer the box it opened: {early}")
+ok(answers == [False, True], f"D-pad + A answered Cancel, then A answered OK: {answers}")
+del pad._ok
+print("7. a question opened from a controller press answers the controller: ok")
 pad.stop(); root.destroy()
+
 print(f"gui_pad_dialogs OK ({checks} checks)")

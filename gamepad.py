@@ -331,24 +331,40 @@ class Navigator:
         return "break"
 
     def press(self, held: set, now: float | None = None):
-        """Process the set of held actions (from a backend poll)."""
+        """Process the set of held actions (from a backend poll).
+        The state is brought up to date before any action runs: an action can open a question box,
+        whose own event loop keeps polling (see _tick), and a button still held from the press
+        that opened it must not count as a new press there."""
         now = time.monotonic() if now is None else now
-        for a in held - self.held:
-            self.since[a] = (now, now)
-            self.router.emit(a, "pad")
+        new = held - self.held
+        repeats = []
         for a in held & self.held:
             if a in REPEATING:
                 t0, last = self.since.get(a, (now, now))
                 delay, every = REPEAT_TIMES.get(a, (REPEAT_DELAY, REPEAT_EVERY))
                 if now - t0 >= delay and now - last >= every:
                     self.since[a] = (t0, now)
-                    self.router.emit(a, "pad", repeat=True)
+                    repeats.append(a)
         for a in self.held - held:
             self.since.pop(a, None)
+        for a in new:
+            self.since[a] = (now, now)
         self.held = set(held)
+        for a in new:
+            self.router.emit(a, "pad")
+        for a in repeats:
+            self.router.emit(a, "pad", repeat=True)
 
     def _tick(self):
         if not self.running:
+            return
+        # the next poll is booked first: if this press opens a question box (askokcancel from a
+        # menu item), the box's own event loop runs it, so the controller can answer the box.
+        # Before, polling stopped until the box was closed by touch or mouse.
+        try:
+            self._after = self.widget.after(POLL_MS, self._tick)
+        except Exception:  # noqa - window closed
+            self.running = False
             return
         try:
             held = self.backend.poll() if self.enabled else set()
@@ -357,10 +373,6 @@ class Navigator:
             self.press(held)
         except Exception:  # noqa - a misbehaving pad must not break the window
             pass
-        try:
-            self._after = self.widget.after(POLL_MS, self._tick)
-        except Exception:  # noqa - window closed
-            self.running = False
 
     def stop(self):
         self.running = False
