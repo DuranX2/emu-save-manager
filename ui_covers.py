@@ -2,8 +2,10 @@
 comes from, and looking it up)."""
 from __future__ import annotations
 
+import logging
 import queue as pyqueue
 import threading
+import time
 from pathlib import Path
 import os
 import json
@@ -16,6 +18,8 @@ import romlibrary as L
 
 APP_NAME = "ROM Library"
 import apptheme
+
+log = logging.getLogger("esm")
 
 BADGE = {"here": ("✔", "#2e7d32"), "partial": ("◐", "#e65100"), "local_only": ("●", "#1565c0"),
          "busy": ("⬇", "#6a1b9a"), "elsewhere": ("⇄", "#6d6d6d"), "card_out": ("▣", "#8a7440")}
@@ -104,15 +108,52 @@ def font(size, bold=False):
 
 
 class ImageCache:
-    """Cover thumbnails as Tk images, made in a background thread and kept for the most recent few hundred."""
+    """Cover thumbnails as Tk images, made in a background thread and kept for the most recent few hundred.
+
+    What's on screen comes first: the grid tells the cache which games it shows (`visible`), and the
+    worker takes those, newest request first, in small batches. Requests for tiles scrolled past are
+    dropped (asked again if they come back into view), and pictures already on this machine are shown
+    without waiting for ones still being copied from the library."""
     LIMIT = 600
+    BATCH = 12                 # pictures copied from the library in one go
+    RECENT = 12                # the newest requests are kept even if not in `visible` (details, list view)
 
     def __init__(self, app, width, height):
         self.app, self.w, self.h = app, width, height
         self.images = OrderedDict()        # (key, kind, w, h) -> PhotoImage | None
         self.pending = set()
-        self.q = pyqueue.Queue()
+        self.visible = frozenset()         # game keys on screen now (set by the grid, read by the worker)
+        self._wait = []                    # requests, oldest first
+        self._cv = threading.Condition()
         threading.Thread(target=self._worker, daemon=True).start()
+
+    def qsize(self):
+        with self._cv:
+            return len(self._wait)
+
+    def _ask(self, k):
+        with self._cv:
+            self._wait.append(k)
+            self._cv.notify()
+
+    def _next_batch(self):
+        """The requests to work on now: on-screen ones (newest first), then the newest others; the
+        rest are dropped from `pending`, so a tile that comes back into view asks again."""
+        with self._cv:
+            while not self._wait:
+                self._cv.wait()
+            wait, self._wait = self._wait, []
+        vis = self.visible
+        recent = set(wait[-self.RECENT:])
+        keep = [k for k in reversed(wait) if k[0] in vis or k in recent]
+        dropped = [k for k in wait if k not in set(keep)]
+        if dropped:
+            self.app.events.put(("call", lambda d=dropped: self.pending.difference_update(d)))
+        batch, rest = keep[:self.BATCH], keep[self.BATCH:]
+        if rest:
+            with self._cv:
+                self._wait = list(reversed(rest)) + self._wait
+        return batch
 
     def get(self, key, kind="cover", w=None, h=None):
         w, h = w or self.w, h or self.h
@@ -123,7 +164,7 @@ class ImageCache:
         store = self.app.meta
         if store and kind in store.get(key).get("media", {}) and k not in self.pending:
             self.pending.add(k)
-            self.q.put(k)
+            self._ask(k)
         return None
 
     def forget_missing(self):
@@ -138,30 +179,36 @@ class ImageCache:
 
     def _worker(self):
         while True:
-            batch = [self.q.get()]
-            try:
-                while len(batch) < 40:
-                    batch.append(self.q.get_nowait())
-            except pyqueue.Empty:
-                pass
+            batch = self._next_batch()
             store = self.app.meta
             if not store:
+                self.app.events.put(("call", lambda b=batch: self.pending.difference_update(b)))
                 continue
             missing = [k for k in batch if not store.media_path(k[0], k[1])]
-            if missing:                                   # copy them from the library in one go
+            here = [k for k in batch if k not in missing]
+            self._make(store, here)                       # what's on this machine shows straight away
+            if missing:                                   # then copy the rest from the library in one go
+                t0 = time.monotonic()
                 try:
                     store.fetch_media({k[0] for k in missing}, tuple({k[1] for k in missing}))
                 except Exception:  # noqa
                     pass
-            for k in batch:
-                data = None
-                th = M.thumbnail(store.media_path(k[0], k[1]), k[2], k[3])
-                if th:
-                    try:
-                        data = th.read_bytes()
-                    except OSError:
-                        data = None
-                self.app.events.put(("call", lambda k=k, data=data: self._made(k, data)))
+                took = time.monotonic() - t0
+                if took >= 5:
+                    log.info("pictures: copying %d from the library took %.1f s (%d more waiting)",
+                             len(missing), took, self.qsize())
+                self._make(store, missing)
+
+    def _make(self, store, keys):
+        for k in keys:
+            data = None
+            th = M.thumbnail(store.media_path(k[0], k[1]), k[2], k[3])
+            if th:
+                try:
+                    data = th.read_bytes()
+                except OSError:
+                    data = None
+            self.app.events.put(("call", lambda k=k, data=data: self._made(k, data)))
 
     def _made(self, k, data):
         self.pending.discard(k)
@@ -309,6 +356,10 @@ class CoverGrid(ttk.Frame):
         last = int((y0 + h) // (self.th + self.GAP)) + 1
         x0 = self._origin()
         sel = set(self.sel)
+        cache = getattr(self.app, "images", None)
+        if cache is not None and hasattr(cache, "visible"):   # what's on screen loads first
+            near = self.keys[max(0, first - 1) * self.cols:(last + 2) * self.cols]
+            cache.visible = frozenset(near) | sel
         for row in range(first, last + 1):
             for col in range(self.cols):
                 i = row * self.cols + col
