@@ -119,5 +119,16 @@ libsize = C.M.library_usage(app.lib)
 ok(libsize and libsize[1] >= 4 and libsize[0] > 0, libsize)
 print("   ", text)
 d.close(); pump(0.2)
+# a slow count (thousands of pictures on an SD card) doesn't hold up the window
+real = C.M.local_usage
+C.M.local_usage = lambda store=None: (time.sleep(2.5), real(store))[1]
+t0 = time.monotonic()
+d = C.ArtworkDialog(app)
+opened = time.monotonic() - t0
+ok(opened < 1.0, f"the Artwork window opens at once with a slow count ({opened:.2f} s)")
+ok("working it out" in d.usage_label.cget("text"), d.usage_label.cget("text"))
+ok(pump(20, lambda: "this machine" in d.usage_label.cget("text")), "the count shows when it's done")
+C.M.local_usage = real
+d.close(); pump(0.2)
 app.destroy()
 print(f"gui_artfilter: {checks} checks passed OK")

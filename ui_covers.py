@@ -795,7 +795,8 @@ class ArtworkDialog(tk.Toplevel):
         L.save_config(self.app.cfg)
 
     def _show_usage(self):
-        """This machine's share at once; the library's from the share in the background."""
+        """Counted in the background (thousands of pictures on an SD card took ~3 s on the window's
+        thread): this machine's share as soon as it's known, then the library's from the share."""
         app = self.app
         h = L.human
 
@@ -811,10 +812,15 @@ class ArtworkDialog(tk.Toplevel):
                 return t + " · the library: couldn't check"
             return t + f" · the library: {h(lib[0])} in {lib[1]:,} file{'' if lib[1] == 1 else 's'}"
 
-        loc = M.local_usage(app.meta)
-        self.usage_label.config(text=text(loc, "…"))
+        def show(t):
+            try:
+                self.usage_label.config(text=t)
+            except tk.TclError:
+                pass                                      # the window was closed meanwhile
 
         def work():
+            loc = M.local_usage(app.meta)
+            app.events.put(("call", lambda: show(text(loc, "…"))))
             lib = M.library_usage(app.lib) if app.lib else None
 
             def done():
