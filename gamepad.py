@@ -289,6 +289,8 @@ def default_backend():
 # Tk glue
 # ---------------------------------------------------------------------------
 SLOW_PRESS = 0.35            # a press whose result takes longer than this to appear is logged
+GAP_LOG = 0.8                # a gap between polls this long is handed to gap_hook (applog explains it)
+gap_hook = None              # gap_hook(start, end, what): set by applog.Watchdog
 _plog = None
 
 
@@ -343,6 +345,8 @@ class PressTimer:
                     _press_log().warning(
                         "Slow response to %s: %.2f s (before handling %.2f s, handling %.2f s, "
                         "drawing %.2f s)", action, total, t0 - pressed_at, t1 - t0, t2 - t1)
+                    if total >= GAP_LOG and gap_hook:
+                        gap_hook(pressed_at, t2, f"Slow response to {action}")
             try:
                 widget.after_idle(lambda: widget.after(0, drawn))   # after Tk's redraw has run
             except Exception:  # noqa - the window closed
@@ -442,6 +446,11 @@ class Navigator:
             last = None                  # polls inside a question box: not lateness
         if last is not None:
             press_timer.tick_late = max(press_timer.tick_late, now - last)
+            if now - last >= GAP_LOG and gap_hook:
+                try:
+                    gap_hook(last, now, "The window didn't respond (between controller polls)")
+                except Exception:  # noqa
+                    pass
         self._last_tick = self._polled_at = now
         try:
             held = self.backend.poll() if self.enabled else set()

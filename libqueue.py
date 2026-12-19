@@ -16,7 +16,12 @@ import time
 import uuid
 from pathlib import Path
 
+import logging
+
 import romlibrary as L
+
+flog = logging.getLogger("esm")
+STEP_LOG = 5.0                 # a step of a transfer that takes this long is logged
 
 QUEUE_FILE = L.APP_DIR / "queue.json"
 SPACE_MARGIN = 2 * 1024 ** 3          # keep 2 GB free after a checkout
@@ -204,11 +209,18 @@ class TransferQueue:
                 continue
             self._cancel_current = False
             self._bump(save=True)
+            t_job = time.monotonic()
+            gap = t_job - getattr(self, "_last_end", t_job)
+            flog.info("Transfer start: %s %s (%s)%s", job.kind, job.title, L.human(job.size or 0),
+                      f", {gap:.0f} s after the last one" if gap >= STEP_LOG else "")
             try:
                 getattr(self, "_do_" + job.kind)(job)
                 job.state = "done"
                 job.done = job.size
                 self.log(f"{KINDS[job.kind]}: {job.title} - done")
+                took = time.monotonic() - t_job
+                flog.info("Transfer done: %s in %.1f s (%s/s)", job.title, took,
+                          L.human((job.size or 0) / max(took, 0.1)))
             except Cancelled:
                 if self._stopping:
                     job.state = "queued"
@@ -219,6 +231,8 @@ class TransferQueue:
                 job.state = "failed"
                 job.error = str(ex)
                 self.log(f"{KINDS[job.kind]}: {job.title} - FAILED: {ex}")
+                flog.warning("Transfer failed after %.1f s: %s: %s", time.monotonic() - t_job, job.title, ex)
+            self._last_end = time.monotonic()
             job.finished = time.time()
             job.speed, job.eta = 0.0, None
             self._bump(save=True)
@@ -248,14 +262,39 @@ class TransferQueue:
             "--retries", "3", "--low-level-retries", "10",
             "--use-json-log", "--stats", "1s", "--stats-one-line", "-v"] + list(getattr(r, "extra", []) or [])
         gate = getattr(r, "gate", None)
+        t0 = time.monotonic()
+        busy = None
         if gate is not None:                 # wait for a free connection to the library; Cancel still works
             while not gate.acquire(timeout=0.5):
+                if busy is None:
+                    try:
+                        from cloudsync import gate_holders
+                        busy = gate_holders()
+                    except ImportError:
+                        busy = "?"
                 self._check_cancel()
+        waited = time.monotonic() - t0
+        if waited >= STEP_LOG:
+            flog.info("  copy waited %.1f s for a library connection (in use: %s)", waited, busy)
+        holder = None
+        try:
+            from cloudsync import _gate_holders, _gate_lock
+            holder = object()
+            with _gate_lock:
+                _gate_holders[id(holder)] = ("copy (a transfer)", time.monotonic())
+        except ImportError:
+            pass
+        t1 = time.monotonic()
         try:
             return self._copy_run(job, cmd, listfile, base_done)
         finally:
+            if holder is not None:
+                with _gate_lock:
+                    _gate_holders.pop(id(holder), None)
             if gate is not None:
                 gate.release()
+            flog.info("  copy of %d file%s ran %.1f s", len(files), "" if len(files) == 1 else "s",
+                      time.monotonic() - t1)
 
     def _copy_run(self, job, cmd, listfile, base_done):
         kw = {"creationflags": 0x08000000} if L.IS_WIN else {}
@@ -265,6 +304,7 @@ class TransferQueue:
             self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                           stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
                                           errors="replace", **kw)
+            last_bytes, still_since, told = -1, time.monotonic(), False
             for line in self._proc.stderr:
                 try:
                     e = json.loads(line)
@@ -272,8 +312,19 @@ class TransferQueue:
                     if line.strip():
                         errors.append(line.strip())
                     continue
+                lvl = e.get("level")
+                if lvl in ("error", "critical") or (lvl == "warning" and "retry" in e.get("msg", "").lower()):
+                    flog.info("  rclone %s: %s", lvl, e.get("msg", "").strip()[:300])
                 st = e.get("stats")
                 if st:
+                    b = int(st.get("bytes") or 0)
+                    if b != last_bytes:
+                        if told:
+                            flog.info("  copy moving again after %.0f s", time.monotonic() - still_since)
+                        last_bytes, still_since, told = b, time.monotonic(), False
+                    elif not told and time.monotonic() - still_since >= 30:
+                        told = True
+                        flog.info("  copy has moved nothing for 30 s (at %s)", L.human(b))
                     job.done = min(job.size, base_done + int(st.get("bytes") or 0))
                     job.speed = float(st.get("speed") or 0) or sum(
                         float(t.get("speed") or 0) for t in (st.get("transferring") or []))
@@ -298,9 +349,14 @@ class TransferQueue:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write("\n".join(files) + "\n")
         try:
+            t0 = time.monotonic()
             rc, out = self.lib.runner.capture(["lsjson", "-R", "--files-only", "--no-mimetype",
                                                "--files-from-raw", listfile, "--no-traverse", sys_location],
                                               timeout=600, merge=False)
+            took = time.monotonic() - t0
+            if took >= STEP_LOG or rc != 0:
+                flog.info("  listing %d file%s in the library took %.1f s (exit %s)", len(files),
+                          "" if len(files) == 1 else "s", took, rc)
         finally:
             os.unlink(listfile)
         if rc != 0:

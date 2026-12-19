@@ -33,6 +33,8 @@ import re
 import shlex
 import shutil
 import subprocess
+import threading
+import logging
 import tempfile
 import time
 import urllib.error
@@ -445,6 +447,47 @@ def _display(cmd):
     return subprocess.list2cmdline(cmd) if IS_WIN else " ".join(shlex.quote(c) for c in cmd)
 
 
+_gate_holders = {}              # id -> (rclone verb, since): who has a library connection now
+_gate_lock = threading.Lock()
+GATE_WAIT_LOG = 3.0            # log a command that waited this long for a connection...
+GATE_RUN_LOG = 20.0            # ...or ran this long
+
+
+def gate_holders() -> str:
+    now = time.monotonic()
+    with _gate_lock:
+        held = list(_gate_holders.values())
+    return ", ".join(f"{verb} for {now - t:.0f} s" for verb, t in held) or "nothing"
+
+
+class _GateTimer:
+    """Takes a library connection (the gate) and writes long waits and long commands to the log."""
+
+    def __init__(self, gate, verb):
+        self.gate, self.verb = gate, verb
+
+    def __enter__(self):
+        t0 = time.monotonic()
+        if not self.gate.acquire(timeout=GATE_WAIT_LOG):
+            busy = gate_holders()
+            self.gate.acquire()
+            logging.getLogger("esm").info("rclone %s waited %.1f s for a library connection (in use: %s)",
+                                          self.verb, time.monotonic() - t0, busy)
+        self.t = time.monotonic()
+        with _gate_lock:
+            _gate_holders[id(self)] = (self.verb, self.t)
+        return self
+
+    def __exit__(self, *exc):
+        with _gate_lock:
+            _gate_holders.pop(id(self), None)
+        self.gate.release()
+        took = time.monotonic() - self.t
+        if took >= GATE_RUN_LOG:
+            logging.getLogger("esm").info("rclone %s took %.1f s", self.verb, took)
+        return False
+
+
 class RcloneRunner:
     def __init__(self, exe: str, conf: str, log):
         self.exe, self.conf, self.log = exe, conf, log
@@ -458,12 +501,14 @@ class RcloneRunner:
         # always wins over a command's own --transfers / --checkers
         return [self.exe] + (["--config", self.conf] if self.conf else []) + list(args) + list(self.extra)
 
-    def _gated(self):
+    def _gated(self, args=()):
         import contextlib
-        return self.gate if self.gate is not None else contextlib.nullcontext()
+        if self.gate is None:
+            return contextlib.nullcontext()
+        return _GateTimer(self.gate, (list(args) or ["?"])[0])
 
     def run(self, args) -> int:
-        with self._gated():
+        with self._gated(args):
             return self._run(args)
 
     def _run(self, args) -> int:
@@ -487,7 +532,7 @@ class RcloneRunner:
         """Run rclone quietly; returns (exit code, output text).  Output is not logged.
         With merge=False only stdout is returned when rclone succeeds (warnings on stderr would
         corrupt JSON); on failure stderr is appended so the error can be shown."""
-        with self._gated():
+        with self._gated(args):
             return self._capture(args, timeout, merge)
 
     def _capture(self, args, timeout, merge):

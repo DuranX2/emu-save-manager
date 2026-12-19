@@ -16,6 +16,7 @@ Never logs credentials: callers log what happened, not command lines with passwo
 """
 
 import atexit
+import collections
 import faulthandler
 import json
 import logging
@@ -171,6 +172,10 @@ def flush():
             pass
 
 
+GAP_LOG = 0.8              # a freeze this long (too short for SLOW_SECONDS) is explained in the log
+GAP_EVERY = 20             # at most one such note per this many seconds
+
+
 class Watchdog:
     """A heartbeat from the Tk thread every second; a background thread notices when it stops."""
 
@@ -183,10 +188,19 @@ class Watchdog:
         self.tk_thread = threading.get_ident()      # made on the Tk thread
         self.last_slow = 0.0
         self.slow_logged = False
+        self.recent = collections.deque(maxlen=int(12 / SAMPLE_SECONDS))   # (time, what) for ~12 s
+        self.gaps = collections.deque()
+        self.last_gap = -GAP_EVERY
+        self.gaps_skipped = 0
 
     def start(self):
         self.running = True
         self._tick()
+        try:
+            import gamepad
+            gamepad.gap_hook = self.gap                # short freezes seen by the controller's polls
+        except Exception:  # noqa
+            pass
         threading.Thread(target=self._watch, name="watchdog", daemon=True).start()
         return self
 
@@ -250,11 +264,13 @@ class Watchdog:
 
     # ---- a tiny always-on profiler: where does the window's time go, and who uses the CPU? ----
     def _sample(self, counts):
-        """One look at the window's thread: idle (waiting in Tk), or busy in which of our functions."""
+        """One look at the window's thread: idle (waiting in Tk), or busy in which of our functions.
+        Every look is also kept for a few seconds (`recent`), so a short freeze can be explained."""
         frame = sys._current_frames().get(self.tk_thread)
         if frame is None:
             return False
         ours, top = None, None
+        inner = f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_code.co_name}"
         f = frame
         while f is not None:
             path = f.f_code.co_filename
@@ -263,6 +279,13 @@ class Watchdog:
                     ours = f"{os.path.basename(path)}:{f.f_code.co_name}:{f.f_lineno}"
                 top = f"{os.path.basename(path)}:{f.f_code.co_name}"
             f = f.f_back
+        if inner.endswith(":mainloop"):           # Tk's own loop: drawing, or the window system
+            what = "inside Tk (drawing, or waiting on the window system)"
+        elif ours is not None:
+            what = ours if inner.split(":")[0] == ours.split(":")[0] else f"{ours} → {inner}"
+        else:
+            what = inner
+        self.recent.append((time.monotonic(), what))
         if ours is None:                             # in Tk's own loop: waiting for something to do
             return False
         counts[(top, ours)] = counts.get((top, ours), 0) + 1
@@ -355,6 +378,30 @@ class Watchdog:
         flush()
         return cpu
 
+    def gap(self, t0, t1, what="The window didn't respond"):
+        """Note a short freeze (from the controller's polls or a slow press); the profiler thread
+        writes what the window's thread was doing during it, once its looks are in."""
+        self.gaps.append((t0, t1, what))
+
+    def _explain_gaps(self):
+        now = time.monotonic()
+        while self.gaps and self.gaps[0][1] < now - 2 * SAMPLE_SECONDS:
+            t0, t1, what = self.gaps.popleft()
+            if now - self.last_gap < GAP_EVERY:
+                self.gaps_skipped += 1
+                continue
+            seen = {}
+            for t, w in list(self.recent):
+                if t0 <= t <= t1:
+                    seen[w] = seen.get(w, 0) + 1
+            if not seen:
+                continue
+            self.last_gap = now
+            parts = ", ".join(f"{n}× {w}" for w, n in sorted(seen.items(), key=lambda kv: -kv[1])[:5])
+            more = f" ({self.gaps_skipped} more since the last note)" if self.gaps_skipped else ""
+            self.gaps_skipped = 0
+            log.info("%s for %.2f s; the window's thread was: %s%s", what, t1 - t0, parts, more)
+
     def _profile(self):
         counts, busy, total = {}, 0, 0
         last_report = last_health = time.monotonic()
@@ -364,6 +411,8 @@ class Watchdog:
             total += 1
             if self._sample(counts):
                 busy += 1
+            if self.gaps:
+                self._explain_gaps()
             now = time.monotonic()
             if now - last_report >= REPORT_SECONDS:
                 if total and busy / total >= 0.25:
