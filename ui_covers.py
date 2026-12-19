@@ -498,6 +498,7 @@ class DetailsPanel(ttk.Frame):
         self.pw = width
         self.cover_w, self.cover_h = width - 40, int((width - 40) * 1.4)
         self.key = None
+        self._pool, self._slots = {}, {}
         self.canvas = tk.Canvas(self, highlightthickness=0, width=width, background=apptheme.BG)
         sbstyle = "Lib.Vertical.TScrollbar" if app.compact else "Vertical.TScrollbar"
         sb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview, style=sbstyle)
@@ -529,13 +530,54 @@ class DetailsPanel(ttk.Frame):
         for c in w.winfo_children():
             self._tag_wheel(c)
 
+    # The pane's widgets are kept and reused for the next game, not destroyed and made again:
+    # on the Steam Deck (gamescope) destroying them took ~1.6 s every time the selection moved
+    # (log 2026-12-18: "the window's thread was: 15× __init__.py:destroy").
+    _DEFAULTS = {
+        "TLabel": {"text": "", "foreground": "", "font": "", "wraplength": 0, "image": ""},
+        "Label": {"image": "", "borderwidth": 0},
+        "TButton": {"text": ""},
+    }
+
     def _clear(self):
-        for w in self.inner.winfo_children():
-            w.destroy()
+        """Hide every widget of the last game (they're reused, in order, by the next one)."""
+        for w in self._pool.values():
+            mgr = w.winfo_manager()
+            if mgr == "pack":
+                w.pack_forget()
+            elif mgr == "grid":
+                w.grid_forget()
+        self._slots = {}
         self.canvas.yview_moveto(0)
 
+    def _make(self, cls, parent, **kw):
+        """The next widget of this kind in this parent: the one from the last game, set up afresh,
+        or a new one. The caller packs or grids it, so the order is always this game's."""
+        n = self._slots.get((str(parent), cls), 0)
+        self._slots[(str(parent), cls)] = n + 1
+        slot = (str(parent), cls, n)
+        w = self._pool.get(slot)
+        cb = kw.pop("command", None)
+        if w is None:
+            if cls is ttk.Button:
+                w = cls(parent, **kw)
+                w.configure(command=lambda w=w: w._cb() if w._cb else None)   # one Tcl command, kept
+            else:
+                w = cls(parent, **kw)
+            self._pool[slot] = w
+        else:
+            opts = dict(self._DEFAULTS.get(w.winfo_class(), {}))
+            opts.update(kw)
+            if opts:
+                w.configure(**opts)
+            if cls is tk.Canvas:
+                w.delete("all")
+        if cls is ttk.Button:
+            w._cb = cb
+        return w
+
     def _label(self, text, **kw):
-        lbl = ttk.Label(self.inner, text=text, wraplength=self.pw - 30, **kw)
+        lbl = self._make(ttk.Label, self.inner, text=text, wraplength=self.pw - 30, **kw)
         lbl.pack(anchor="w", fill="x")
         return lbl
 
@@ -545,10 +587,14 @@ class DetailsPanel(ttk.Frame):
         if not force and sig == getattr(self, "_shown", None):
             return
         self._shown = sig
+        t0 = time.monotonic()
         try:
             self._show(keys, stack)
         finally:
             self._tag_wheel(self.inner)              # the new labels and pictures scroll the pane too
+            took = time.monotonic() - t0
+            if took >= 0.3:
+                log.info("Details pane took %.2f s (%d widgets kept for reuse)", took, len(self._pool))
 
     def _signature(self, keys, stack):
         """What the pane would show: the games, their status and whether their pictures are in."""
@@ -596,10 +642,10 @@ class DetailsPanel(ttk.Frame):
         rec = app.meta.get(key) if app.meta else {}
         img = app.images.get(key, "cover", self.cover_w, self.cover_h)
         if img:
-            tk.Label(self.inner, image=img, borderwidth=0).pack(pady=(6, 8))
+            self._make(tk.Label, self.inner, image=img, borderwidth=0).pack(pady=(6, 8))
         else:
-            ph = tk.Canvas(self.inner, width=self.cover_w, height=int(self.cover_w * 0.6), highlightthickness=0,
-                           background="#1f3a37")
+            ph = self._make(tk.Canvas, self.inner, width=self.cover_w, height=int(self.cover_w * 0.6),
+                            highlightthickness=0, background="#1f3a37")
             ph.create_text(self.cover_w // 2, int(self.cover_w * 0.3), text="No cover yet" if not rec.get("media")
                            else "Loading…", fill="#c0c6d0")
             ph.pack(pady=(6, 8))
@@ -612,13 +658,14 @@ class DetailsPanel(ttk.Frame):
                  ("Developer", rec.get("developer")), ("Publisher", rec.get("publisher")),
                  ("Rating", f"{rec['rating']} / 100" if rec.get("rating") else ""),
                  ("Size", L.human(sum(lib.get(k).size for k in keys) if stack else it.size))]
-        grid = ttk.Frame(self.inner)
+        grid = self._make(ttk.Frame, self.inner)
         grid.pack(anchor="w", fill="x", pady=(6, 4))
         r = 0
         for a, b in facts:
             if b:
-                ttk.Label(grid, text=a, foreground=apptheme.DIM).grid(row=r, column=0, sticky="nw", padx=(0, 10))
-                ttk.Label(grid, text=b, wraplength=self.pw - 130).grid(row=r, column=1, sticky="w")
+                self._make(ttk.Label, grid, text=a, foreground=apptheme.DIM).grid(
+                    row=r, column=0, sticky="nw", padx=(0, 10))
+                self._make(ttk.Label, grid, text=b, wraplength=self.pw - 130).grid(row=r, column=1, sticky="w")
                 r += 1
         st, detail = lib.status(key)
         where = {"here": "✔ On this machine", "partial": f"◐ Incomplete on this machine ({detail})",
@@ -636,29 +683,30 @@ class DetailsPanel(ttk.Frame):
         if stack:
             self._parts(stack)
         if rec.get("desc"):
-            ttk.Separator(self.inner).pack(fill="x", pady=8)
+            self._make(ttk.Separator, self.inner).pack(fill="x", pady=8)
             self._label(rec["desc"])
         shot = app.images.get(key, "screenshot", self.cover_w, int(self.cover_w * 0.8))
         if shot:
-            tk.Label(self.inner, image=shot, borderwidth=0).pack(pady=(10, 4))
+            self._make(tk.Label, self.inner, image=shot, borderwidth=0).pack(pady=(10, 4))
         src = rec.get("source")
         if src:
             names = {"es-de": "ES-DE", "screenscraper": "ScreenScraper", "libretro": "libretro thumbnails",
                      "manual": "ScreenScraper (picked by hand)"}
             self._label(f"Information from {names.get(src, src)}", foreground=apptheme.DIM, font=font(8)).pack(pady=(8, 0))
-        row = ttk.Frame(self.inner)
+        row = self._make(ttk.Frame, self.inner)
         row.pack(anchor="w", pady=(6, 10))
         if app.can_match():
-            ttk.Button(row, text="Wrong game? Find the right one…",
+            self._make(ttk.Button, row, text="Wrong game? Find the right one…",
                        command=lambda: MatchDialog(app, key)).pack(side="left", padx=(0, 6))
         if app.lib.get(key) and getattr(app, "meta", None) is not None:
-            ttk.Button(row, text="Choose cover…", command=lambda: app.choose_picture(key, "cover")).pack(side="left")
-            ttk.Button(row, text="Edit…", command=lambda: app.edit_info(key)).pack(side="left", padx=(6, 0))
+            self._make(ttk.Button, row, text="Choose cover…",
+                       command=lambda: app.choose_picture(key, "cover")).pack(side="left")
+            self._make(ttk.Button, row, text="Edit…", command=lambda: app.edit_info(key)).pack(side="left", padx=(6, 0))
 
     def _parts(self, stack):
         """The discs and versions in a stack, each with where it is."""
         app, lib = self.app, self.app.lib
-        ttk.Separator(self.inner).pack(fill="x", pady=8)
+        self._make(ttk.Separator, self.inner).pack(fill="x", pady=8)
         self._label(stack.badge().capitalize() + " (right-click or LT for one of them)",
                     font=font(10, True))
         marks = {"here": "✔", "partial": "◐", "local_only": "●", "card_out": "▣", "not_here": "·"}
@@ -672,17 +720,18 @@ class DetailsPanel(ttk.Frame):
     def _buttons(self, keys):
         app, lib = self.app, self.app.lib
         sts = {lib.status(k)[0] for k in keys}
-        row = ttk.Frame(self.inner)
+        row = self._make(ttk.Frame, self.inner)
         row.pack(anchor="w", fill="x", pady=(8, 2))
         if sts & {"not_here", "partial"}:
-            ttk.Button(row, text="⬇ Check out", command=app.check_out).pack(side="left", padx=(0, 6))
+            self._make(ttk.Button, row, text="⬇ Check out", command=app.check_out).pack(side="left", padx=(0, 6))
         if sts & {"here", "partial"}:
-            ttk.Button(row, text="⬆ Check in", command=app.check_in).pack(side="left", padx=(0, 6))
+            self._make(ttk.Button, row, text="⬆ Check in", command=app.check_in).pack(side="left", padx=(0, 6))
         if "local_only" in sts:
-            ttk.Button(row, text="Add to library", command=app.add_to_library).pack(side="left", padx=(0, 6))
+            self._make(ttk.Button, row, text="Add to library", command=app.add_to_library).pack(
+                side="left", padx=(0, 6))
         if any(k in lib.items for k in keys):
             fav = all(lib.is_favourite(k) for k in keys)
-            ttk.Button(row, text="☆ Unfavourite" if fav else "★ Favourite",
+            self._make(ttk.Button, row, text="☆ Unfavourite" if fav else "★ Favourite",
                        command=app.toggle_favourite).pack(side="left")
 
 

@@ -140,4 +140,15 @@ runner.capture(["lsjson", str(lib / "neogeo")])
 cloudsync._gate_holders.pop(2, None)
 ok(any(l.startswith("rclone lsjson waited") and "copy (a transfer) for 10" in l for l in lines), lines)
 print("3. transfers and library connections are logged: ok")
+
+# 4 the installed app names its modules briefly ("ui_library.py"): they still count as ours
+src = "def here():\n    import sys\n    return sys._getframe()\n"
+for fname, mod, want in (("ui_library.py", "ui_library", True), ("selectors.py", "selectors", False),
+                         ("tkinter/__init__.py", "tkinter", False), ("applog.py", "applog", False),
+                         ("PIL/ImageTk.py", "PIL.ImageTk", False)):
+    g = {"__name__": mod}
+    exec(compile(src, fname, "exec"), g)
+    f = g["here"]()
+    ok(applog._is_ours(f, f.f_code.co_filename) is want, f"{fname}: ours={not want}?")
+print("4. the installed app's own frames are recognised: ok")
 print(f"test_gap_log: {checks} checks passed")

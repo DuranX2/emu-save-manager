@@ -176,6 +176,22 @@ GAP_LOG = 0.8              # a freeze this long (too short for SLOW_SECONDS) is 
 GAP_EVERY = 20             # at most one such note per this many seconds
 
 
+_OTHERS = set(getattr(sys, "stdlib_module_names", ())) | {"PIL", "certifi", "applog"}
+
+
+def _is_ours(frame, path) -> bool:
+    """A frame in one of the apps' own modules. Run from source that's a file in this folder; in
+    the installed (PyInstaller) app, files have short names (\"ui_library.py\"), so it goes by the
+    module: a top-level module that isn't Python's own or a library's. (Until 1.12.6 the installed
+    app never matched, so the sampler saw only library code.)"""
+    if path.startswith(_HERE):
+        return "applog" not in path
+    name = frame.f_globals.get("__name__", "")
+    if not name or "." in name or os.sep in path or "/" in path:
+        return False
+    return name.split(".")[0] not in _OTHERS
+
+
 class Watchdog:
     """A heartbeat from the Tk thread every second; a background thread notices when it stops."""
 
@@ -274,7 +290,7 @@ class Watchdog:
         f = frame
         while f is not None:
             path = f.f_code.co_filename
-            if path.startswith(_HERE) and "applog" not in path:
+            if _is_ours(f, path):
                 if ours is None:
                     ours = f"{os.path.basename(path)}:{f.f_code.co_name}:{f.f_lineno}"
                 top = f"{os.path.basename(path)}:{f.f_code.co_name}"
