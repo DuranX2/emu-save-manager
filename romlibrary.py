@@ -565,6 +565,31 @@ def list_library(runner, location: str):
     return entries
 
 
+def list_system_folders(runner, location: str):
+    """The library's top-level folders (one per system), without reading inside them."""
+    for wait in (5, 15, None):
+        rc, out = runner.capture(["lsjson", "--dirs-only", "--no-mimetype", location], timeout=600, merge=False)
+        if rc == 0 or TOO_MANY not in (out or "") or wait is None:
+            break
+        time.sleep(wait)
+    if rc != 0:
+        raise RuntimeError(_last_lines(out) or f"rclone exited with {rc}")
+    try:
+        data = json.loads(out[out.index("["):])
+    except (ValueError, json.JSONDecodeError):
+        raise RuntimeError("rclone returned something unexpected: " + _last_lines(out))
+    names = []
+    for e in data:
+        n = e.get("Path") or e.get("Name") or ""
+        if not n or n == META_DIR or n.startswith(".") or n.lower() in IGNORE_DIRS or n.lower() in NOT_SYSTEMS:
+            continue
+        names.append(n)
+    return sorted(names, key=str.lower)
+
+
+READ_WORKERS = 2               # systems read from the library at once (each is one rclone listing)
+
+
 def _mtime(s: str) -> float:
     if not s:
         return 0.0
@@ -978,29 +1003,97 @@ class Library:
         self.indexed_at = c.get("at", 0)
         return True
 
-    def refresh(self):
-        """List the library (can take minutes for a big one), then this machine and the shared files."""
-        entries = list_library(self.runner, self.location)
-        by_sys = build_items(entries)
+    @staticmethod
+    def _merge(by_sys):
+        """{system folder: [Item]} -> (items, sysdirs, shadowed). Two folders for one system
+        ('Dreamcast' and 'DC') are one system; the canonical folder name comes first, so it's where
+        'Add to library' puts games, and a game in both folders is shown once."""
         items, sysdirs, shadowed = {}, {}, []
-        # two folders for one system ('Dreamcast' and 'DC') are one system; the canonical folder name
-        # comes first, so it's where 'Add to library' puts games
         for sysdir, lst in sorted(by_sys.items(), key=lambda kv: (kv[0].lower() != canonical(kv[0]), kv[0])):
             sysdirs.setdefault(canonical(sysdir), sysdir)
             for it in lst:
                 if it.key in items:
-                    shadowed.append(it)           # the same game in both folders: shown once
+                    shadowed.append(it)
                 else:
                     items[it.key] = it
+        return items, sysdirs, shadowed
+
+    def refresh_this_machine(self) -> bool:
+        """This machine's games and the shared files (seconds, not minutes). True if what's on this
+        machine changed."""
+        before = (set(self.local), json.dumps(self.machines, sort_keys=True, default=str),
+                  json.dumps(getattr(self, "shared", {}), sort_keys=True, default=str))
+        self.refresh_local()
+        self.load_shared()
+        after = (set(self.local), json.dumps(self.machines, sort_keys=True, default=str),
+                 json.dumps(getattr(self, "shared", {}), sort_keys=True, default=str))
+        return after != before
+
+    def refresh(self, progress=None, on_system=None):
+        """Read everything again: this machine first (quick), then the library one system at a time
+        (a big library takes minutes). progress(done, total, system folder) after each system;
+        on_system(system folder) once its games are in self.items. A system that can't be read keeps
+        what was known about it; returns the folders that couldn't be read (raises if none could)."""
+        self.refresh_this_machine()
+        names = list_system_folders(self.runner, self.location)
+        total = len(names)
+        old = {}
         with self.lock:
-            self.items, self.lib_sysdirs, self.shadowed = items, sysdirs, shadowed
+            for it in list(self.items.values()) + list(self.shadowed):
+                old.setdefault(it.sysdir, []).append(it)
+        read, failed = {}, {}
+        todo = list(names)
+        guard = threading.Lock()
+        if progress:
+            progress(0, total, "")
+
+        def one(sysdir):
+            entries = list_library(self.runner, join(self.location, sysdir))
+            built = build_items([(f"{sysdir}/{p}", size, mt, d) for p, size, mt, d in entries])
+            return built.get(sysdir, [])
+
+        def worker():
+            while True:
+                with guard:
+                    if not todo:
+                        return
+                    sysdir = todo.pop(0)
+                try:
+                    got = one(sysdir)
+                    err = None
+                except Exception as ex:  # noqa - keep what's known, say which one failed
+                    got, err = None, str(ex)
+                with guard:
+                    if err is None:
+                        read[sysdir] = got
+                    else:
+                        failed[sysdir] = err
+                    by_sys = {d: (read[d] if d in read else old.get(d, [])) for d in names}
+                    items, sysdirs, shadowed = self._merge(by_sys)
+                    with self.lock:
+                        self.items, self.lib_sysdirs, self.shadowed = items, sysdirs, shadowed
+                    done = len(read) + len(failed)
+                if progress:
+                    progress(done, total, sysdir)
+                if on_system and err is None:
+                    on_system(sysdir)
+
+        threads = [threading.Thread(target=worker, name=f"library-read-{i}", daemon=True)
+                   for i in range(min(READ_WORKERS, max(1, total)))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        if names and len(failed) == len(names):
+            raise RuntimeError(next(iter(failed.values())))
         self.indexed_at = time.time()
+        with self.lock:
+            items, sysdirs, shadowed = self.items, self.lib_sysdirs, self.shadowed
         _write_json(INDEX_CACHE, {"version": 1, "location": self.location, "at": self.indexed_at,
                                   "sysdirs": sysdirs,
                                   "items": [dict(it.to_json(), key=it.key)
                                             for it in list(items.values()) + shadowed]})
-        self.refresh_local()
-        self.load_shared()
+        return sorted(failed)
 
     def refresh_local(self):
         local, sysdirs, offline, roots = {}, {}, {}, {}

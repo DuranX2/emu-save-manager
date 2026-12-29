@@ -5,6 +5,7 @@ import os
 import platform
 import sys
 import queue as pyqueue
+import logging
 import threading
 import time
 import tkinter as tk
@@ -825,41 +826,125 @@ class LibraryApp(tk.Tk):
         self.meta = M.MetaStore(self.lib)
         self.meta.load_local_copy()
         self.images.forget()
-        if self.lib.load_cache():
+        cached = self.lib.load_cache()
+        if cached:
             # this machine's games from the last scan (never scanned here: the window thread would
             # freeze on a big ROM folder); the refresh below scans again in the background
-            known = self.lib.load_local_cache()
+            self.lib.load_local_cache()
             self.fill_all()
-            self.set_status(f"Showing the library as of {time.strftime('%d %b %H:%M', time.localtime(self.lib.indexed_at))}; "
-                            + ("refreshing…" if known else "checking what's on this machine…"))
+            self.set_status(f"Showing the library as of {self._as_of()}; checking what's on this machine…")
         self.q = Q.TransferQueue(self.lib, log=lambda m: self.events.put(("log", m)))
-        self.refresh()
+        self.refresh(full=not (cached and self._index_is_fresh()))
 
-    def refresh(self):
+    STARTUP_REFRESH = {"day": "when the saved list is more than a day old",
+                       "always": "every time it opens",
+                       "never": "only when I press Refresh"}
+
+    def _index_is_fresh(self) -> bool:
+        """Read the whole library again at start-up? Not while the saved list is recent: the library
+        rarely changes, and this machine's own check-outs, check-ins and additions are already in it.
+        Games added from another machine show after Refresh (or once the list is a day old)."""
+        mode = self.cfg.get("startup_refresh", "day")
+        if mode == "never":
+            return True
+        if mode == "always":
+            return False
+        return time.time() - (self.lib.indexed_at or 0) < 24 * 3600
+
+    def _as_of(self):
+        return time.strftime('%d %b %H:%M', time.localtime(self.lib.indexed_at or 0))
+
+    def refresh(self, full=True):
+        """full: read the whole library again (system by system, with a progress bar; the window can be
+        used meanwhile). Otherwise only this machine's games and the shared files (start-up with a
+        recent saved list)."""
         if not self.lib or self._indexing:
             return
         self._indexing = True
         self.refresh_btn.config(state="disabled")
-        self.set_status("Reading the library… (a big library can take a minute or two)")
         lib = self.lib
-
         meta = self.meta
+        if full:
+            self.set_status("Checking what's on this machine, then reading the library…")
+            self._show_progress(0, 0)
+
+        def progress(done, total, sysdir):
+            self.events.put(("progress", lib, done, total, sysdir))
+
+        def on_system(sysdir):
+            self.events.put(("system_read", lib, sysdir))
 
         def work():
+            failed = []
             try:
-                lib.refresh()
+                if full:
+                    changed = lib.refresh_this_machine()
+                    self.events.put(("here", lib, changed))
+                    t0 = time.monotonic()
+                    failed = lib.refresh(progress, on_system)
+                    logging.getLogger("esm").info("Library read: %d systems, %d games in %.0f s%s", len(lib.lib_sysdirs),
+                                    len(lib.items), time.monotonic() - t0,
+                                    f"; couldn't read {', '.join(failed)}" if failed else "")
+                else:
+                    changed = lib.refresh_this_machine()
+                    self.events.put(("here", lib, changed))
                 try:
                     meta.load()
                 except Exception:  # noqa - artwork is optional
                     pass
-                self.events.put(("indexed", lib, ""))
+                self.events.put(("indexed", lib, "", full, failed))
             except Exception as ex:  # noqa
-                self.events.put(("indexed", lib, str(ex)))
+                self.events.put(("indexed", lib, str(ex), full, failed))
         threading.Thread(target=work, daemon=True).start()
 
-    def _indexed(self, lib, err):
+    def _show_progress(self, done, total):
+        bar = getattr(self, "read_bar", None)
+        if bar is None:
+            self.read_bar = bar = ttk.Progressbar(self.bottom, length=140, maximum=1, mode="determinate")
+        if total:
+            bar.config(maximum=total, value=done)
+        else:
+            bar.config(maximum=1, value=0)
+        if not bar.winfo_manager():
+            bar.pack(side="right", padx=(8, 0), before=self.status)
+
+    def _hide_progress(self):
+        bar = getattr(self, "read_bar", None)
+        if bar is not None and bar.winfo_manager():
+            bar.pack_forget()
+
+    def _on_progress(self, lib, done, total, sysdir):
+        if lib is not self.lib:
+            return
+        self._show_progress(done, total)
+        name = L.system_name(L.canonical(sysdir)) if sysdir else ""
+        self.set_status(f"Reading the library: {done} of {total} systems" + (f" ({name})" if name else "")
+                        + "… you can browse and check out meanwhile")
+        now = time.monotonic()
+        if now - getattr(self, "_counts_at", 0) >= 3:         # the systems list's numbers, now and then
+            self._counts_at = now
+            self.fill_systems()
+
+    def _on_system_read(self, lib, sysdir):
+        """A system is read: if it's the one on screen, show its games now."""
+        if lib is not self.lib:
+            return
+        shown = self.system_sel
+        if shown and shown != ALL and shown == L.canonical(sysdir):
+            self.fill_games()
+
+    def _on_here(self, lib, changed):
+        if lib is not self.lib:
+            return
+        if changed:
+            self.fill_all()
+        else:
+            self.update_space()
+
+    def _indexed(self, lib, err, full=True, failed=()):
         self._indexing = False
         self.refresh_btn.config(state="normal")
+        self._hide_progress()
         if lib is not self.lib:
             return
         if err:
@@ -868,10 +953,15 @@ class LibraryApp(tk.Tk):
                                  "Check that the drive or share is reachable, and the location in Settings.",
                                  parent=self)
             return
+        n = len(lib.items)
+        if not full:
+            self.set_status(f"Library as of {self._as_of()} ({n} games) · Refresh reads it again")
+            self.load_bios()
+            return
         self.images.forget()                   # pictures may have arrived from another machine
         self.fill_all()
-        n = len(lib.items)
-        self.set_status(f"Library read: {n} games.")
+        self.set_status(f"Library read: {n} games." + (f" Couldn't read: {', '.join(failed)} (kept what was "
+                                                         "known; Refresh to try again)." if failed else ""))
         self.load_bios()
 
     def fill_all(self):
@@ -1445,7 +1535,13 @@ class LibraryApp(tk.Tk):
                     scrape = ev
                     continue
                 if ev[0] == "indexed":
-                    self._indexed(ev[1], ev[2])
+                    self._indexed(*ev[1:])
+                elif ev[0] == "progress":
+                    self._on_progress(*ev[1:])
+                elif ev[0] == "system_read":
+                    self._on_system_read(*ev[1:])
+                elif ev[0] == "here":
+                    self._on_here(*ev[1:])
                 elif ev[0] == "call":
                     ev[1]()
                 elif ev[0] == "log":
@@ -1643,6 +1739,14 @@ class SettingsDialog(tk.Toplevel):
         ttk.Checkbutton(f, text="When I check out a game, copy its system's BIOS from my BIOS Vault into "
                         "this machine's emulators if they don't have it", variable=self.v_bios).grid(
             row=r, column=0, columnspan=3, sticky="w", pady=(8, 0)); r += 1
+        opts = LibraryApp.STARTUP_REFRESH
+        self.v_startup = tk.StringVar(value=opts.get(cfg.get("startup_refresh", "day"), opts["day"]))
+        ttk.Label(f, text="Read the library again:").grid(row=r, column=0, sticky="w", pady=(8, 0))
+        ttk.Combobox(f, textvariable=self.v_startup, values=list(opts.values()), state="readonly",
+                     width=40).grid(row=r, column=1, columnspan=2, sticky="w", padx=6, pady=(8, 0)); r += 1
+        ttk.Label(f, text="When it opens, the Library shows its saved list at once and checks this machine's "
+                          "games. Games added from another machine show after Refresh.",
+                  foreground=apptheme.DIM, wraplength=520).grid(row=r, column=1, columnspan=2, sticky="w"); r += 1
 
         btns = ttk.Frame(f)
         btns.grid(row=r, column=0, columnspan=3, sticky="e", pady=(12, 0))
@@ -1818,6 +1922,8 @@ class SettingsDialog(tk.Toplevel):
         cfg["machine_label"] = self.v_label.get().strip()
         cfg["rclone"] = self.v_rclone.get().strip()
         cfg["bios_on_checkout"] = bool(self.v_bios.get())
+        cfg["startup_refresh"] = next((k for k, v in LibraryApp.STARTUP_REFRESH.items()
+                                       if v == self.v_startup.get()), "day")
         cfg["system_folders"] = dict(self.sys_folders)
         if self.v_kind.get() == "share":
             cfg["share"] = {"host": self.v_host.get().strip(), "share": self.v_share.get().strip(),

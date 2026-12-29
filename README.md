@@ -378,6 +378,14 @@ cases, in `packaging/art/library/`; `python tools/make_art.py library` redraws i
 including ones made with Steam's own *Add a Non-Steam Game* (the ROM Library's is recognised by
 its `--rom-library` launch option or its name).
 
+- **Opening it** shows the saved list at once and checks this machine's games (seconds). The whole
+  library is read again only when the saved list is more than a day old, or when you press
+  **Refresh** (Settings ▸ *Read the library again*: when the list is more than a day old / every time
+  it opens / only when I press Refresh). This machine's own check-outs, check-ins and additions are
+  in the list already; games added from another machine show after Refresh. Reading goes system by
+  system with a progress bar ("Reading the library: 9 of 26 systems…"); you can browse and check out
+  meanwhile, and a system on screen shows its games as soon as it's read. A system that can't be read
+  keeps what was known about it.
 - **The library** is a folder laid out like EmuDeck's ROM folder: one folder per system (`ps2`, `gc`,
   `xbox`...), games inside. Copy your existing `Emulation/roms` folder there as it is.
 - **Where it can be:** on Windows, a network path such as `\\NUC\Games\roms` (signs in with Windows'
