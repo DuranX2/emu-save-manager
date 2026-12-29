@@ -122,7 +122,8 @@ def builtin_profiles():
                      flat / "org.ryujinx.Ryujinx" / "config" / "Ryujinx"]
     XENIA_NOT_SAVES = ("00000002", "000B0000", "00004000", "00007000", "000D0000", "00080000")
 
-    return _with_emudeck_folders({
+    import pcports
+    return pcports.add_profile(_with_emudeck_folders({
         "PCSX2": {
             "notes": "PlayStation 2. Memory cards and save states. "
                      "Close PCSX2 before restoring. Portable install? Use 'Locations…'.",
@@ -326,7 +327,7 @@ def builtin_profiles():
                      flat / "org.libretro.RetroArch" / "config" / "retroarch" / "states"]),
             ],
         },
-    })
+    }))
 
 
 def _emudeck_roots_safe():
@@ -482,11 +483,17 @@ def matches(name, patterns):
     return any(fnmatch.fnmatchcase(low, p.lower()) for p in patterns)
 
 
-def scan_location(label, base, patterns, recursive, exclude_dirs=()):
+def scan_location(label, base, patterns, recursive, exclude_dirs=(), include=None):
     out = []
     if not base or not base.is_dir():
         return out
     skip = {d.lower() for d in exclude_dirs}
+    if include:                          # exact save files in a folder that holds much more (PC ports)
+        import syncplan
+        for rel, (size, mtime) in syncplan.local_listing(base, include).items():
+            if not skip.intersection(rel.lower().split("/")[:-1]):
+                out.append(Entry(label, Path(rel), base / rel, size, mtime))
+        return sorted(out, key=lambda e: str(e.rel).lower())
     iterator = base.rglob("*") if recursive else base.glob("*")
     for p in iterator:
         try:
@@ -816,6 +823,9 @@ class App(tk.Tk):
         return None
 
     def resolve(self, emu):
+        import pcports
+        if emu == pcports.NAME:
+            pcports.add_profile(self.profiles)       # a game may have been moved since
         res = {}
         for loc in self.profiles[emu]["locations"]:
             override = self.cfg["overrides"].get(f"{emu}::{loc['label']}")
@@ -974,6 +984,12 @@ class App(tk.Tk):
             else:
                 state = str(p) if p.is_dir() else f"{p} (missing)"
             lines.append(f"{loc['label']}: {state}")
+        if len(lines) > 6:                           # one row per game: only say what is missing
+            missing = [loc["label"] for loc in prof["locations"]
+                       if not (resolved[loc["label"]] and resolved[loc["label"]].is_dir())]
+            lines = [f"{len(lines) - len(missing)} of {len(lines)} games have a save folder on this device."]
+            if missing:
+                lines.append("Not found: " + ", ".join(missing))
         self.loc_label.config(text="\n".join(lines))
         self.refresh_saves(resolved)
         self.refresh_backups()
@@ -988,7 +1004,8 @@ class App(tk.Tk):
             base = resolved[loc["label"]]
             located.append((loc["label"], base,
                             scan_location(loc["label"], base, loc.get("patterns", ["*"]),
-                                          loc.get("recursive", True), loc.get("exclude_dirs", ()))))
+                                          loc.get("recursive", True), loc.get("exclude_dirs", ()),
+                                          loc.get("include"))))
         self.save_list.populate(emu, located, self.titles)
         self.entries = self.save_list.entries
         self.saves_summary.config(text=self.save_list.summary())
@@ -1338,9 +1355,17 @@ class App(tk.Tk):
             self.set_status("Opening the ROM Library…")
             self._hand_over(proc)
 
-    def open_history(self):
+    def open_history(self, label=None):
         from ui_history import SaveHistoryDialog
-        SaveHistoryDialog(self, self.current)
+        SaveHistoryDialog(self, self.current, label)
+
+    def show_port(self, title):
+        """--port-saves <title> (the Port Launcher's button): that game's save history."""
+        import pcports
+        if pcports.NAME not in self.profiles:
+            return
+        self.refresh_emulator_list(select=pcports.NAME)
+        self.open_history(pcports.label_of(title))
 
     def open_conflicts(self):
         """Straight to Cloud Sync's conflicts (saves changed on both devices)."""
@@ -1454,4 +1479,7 @@ if __name__ == "__main__":
         applog.log.info("Save Manager %s starting on %s", updater.current_version() or "(dev)", SYSTEM)
     except Exception:  # noqa - logging must never stop the app
         pass
-    App().mainloop()
+    app = App()
+    if "--port-saves" in sys.argv[:-1]:
+        app.after(300, app.show_port, sys.argv[sys.argv.index("--port-saves") + 1])
+    app.mainloop()

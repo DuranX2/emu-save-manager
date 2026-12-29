@@ -9,6 +9,7 @@ Keep all `.py` files in this folder together and run:
 | File | Purpose |
 |---|---|
 | `emu_save_manager.py` | Main window: backup / restore for PCSX2, Xemu, DuckStation, Dolphin, RetroArch, Yuzu, Ryujinx, Azahar, melonDS, PPSSPP, RPCS3, Xenia, PrimeHack, Cemu, custom |
+| `pcports.py` | saves of the PC ports in the Port Launcher: reads the launcher's list (`~/.pc_ports/saves.json`) of save files per game - no GUI |
 | `ps2mc.py` | PS2 memory card engine (FAT, ECC, .psu) - no GUI, reusable |
 | `ps2folder.py` | PCSX2 *folder* memory card engine (same interface as `ps2mc`) - no GUI |
 | `ui_ps2cards.py` | PS2 Card Manager window |
@@ -137,6 +138,13 @@ up a selected save takes all its files. Untick **Group by game** for the plain f
   the lists Dolphin, PCSX2 and DuckStation ship with, Cemu's `title_list_cache.xml`, the headers of
   your ROMs in EmuDeck's `Emulation/roms` (GameCube/Wii discs, 3DS, Switch, Wii U, PS3), and names
   seen in your saves. They're cached in `~/.emu_save_manager/titles.json`.
+
+## PC Ports
+With the Port Launcher on the same PC, **PC Ports** in the list shows the saves of every game in it, with backups, Save
+History and Cloud Sync (one row and one cloud folder, `pc-ports/<game>`, per game). The launcher writes the list of games,
+save folders and save files to `~/.pc_ports/saves.json`; only the files listed there are touched. One Xbox or PS3 save is a
+folder of files that belong together, so it is synced as a whole. Syncs wait while a port is running.
+`EmuSaveManager --port-saves "<title>"` opens a game's Save History.
 
 ## Save History
 Every sync keeps earlier versions of the synced saves on that device: once before the sync (what you changed

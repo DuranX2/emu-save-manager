@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+import pcports
 import savehistory as sh
 
 OVERWRITTEN = "cloud_overwritten"
@@ -70,7 +71,7 @@ def _not_save(name: str) -> bool:
     return any(fnmatch.fnmatchcase(low, p.lower()) for p in NOT_SAVES)
 
 
-def empty_files(folder, exclude_dirs=()):
+def empty_files(folder, exclude_dirs=(), include=None):
     """[(rel, mtime)] of the empty files in a save folder (links to folders are followed once)."""
     folder = Path(folder)
     out = []
@@ -87,11 +88,13 @@ def empty_files(folder, exclude_dirs=()):
             dirs[:] = []
             continue
         seen.add(real)
-        dirs[:] = [d for d in dirs if d.lower() not in skip and not d.startswith(".esm")]
+        at = Path(dirpath).relative_to(folder)
+        dirs[:] = [d for d in dirs if d.lower() not in skip and not d.startswith(".esm")
+                   and pcports.may_hold((at / d).as_posix(), include)]
         for f in files:
-            if _not_save(f):
-                continue
             p = Path(dirpath) / f
+            if _not_save(f) or not pcports.included(p.relative_to(folder).as_posix(), include):
+                continue
             try:
                 st = p.stat()
             except OSError:
@@ -143,13 +146,14 @@ def history_copies(history, emu: str, label: str, rel: str) -> list:
 
 
 def scan(locations, backup_dir, history_settings=None, cancelled=lambda: False) -> list:
-    """locations: [(emu, label, folder, exclude_dirs)].  Findings with a copy come first."""
+    """locations: [(emu, label, folder, exclude_dirs, include)], the last one optional.
+    Findings with a copy come first."""
     try:
         history = sh.SaveHistory(sh.history_dir(backup_dir), history_settings)
     except Exception:  # noqa - a broken history index only means no history copies
         history = None
     found, seen = [], set()
-    for emu, label, folder, exclude in locations:
+    for emu, label, folder, exclude, *include in locations:
         if cancelled():
             break
         if not folder:
@@ -161,7 +165,7 @@ def scan(locations, backup_dir, history_settings=None, cancelled=lambda: False) 
         if real in seen:                                   # two profiles sharing one folder
             continue
         seen.add(real)
-        for rel, mtime in empty_files(folder, exclude):
+        for rel, mtime in empty_files(folder, exclude, *include):
             f = Finding(emu, label, Path(folder), rel, mtime)
             f.copies = sorted(overwritten_copies(backup_dir, emu, label, rel)
                               + history_copies(history, emu, label, rel),
@@ -198,7 +202,7 @@ def restore(finding: Finding, copy: Copy, backup_dir, now=None) -> Path:
 
 
 def locations_of(app) -> list:
-    """Every save folder the app knows on this device: [(emu, label, folder, exclude_dirs)]."""
+    """Every save folder the app knows on this device: [(emu, label, folder, exclude_dirs, include)]."""
     out = []
     for emu, prof in app.profiles.items():
         try:
@@ -208,5 +212,6 @@ def locations_of(app) -> list:
         for loc in prof.get("locations", []):
             folder = resolved.get(loc["label"])
             if folder and Path(folder).is_dir():
-                out.append((emu, loc["label"], Path(folder), tuple(loc.get("exclude_dirs", ()))))
+                out.append((emu, loc["label"], Path(folder), tuple(loc.get("exclude_dirs", ())),
+                            loc.get("include")))
     return out

@@ -13,6 +13,7 @@ stored per synced folder in ~/.emu_save_manager/sync_state/.  The next sync comp
 
 Items: a file, except inside a PCSX2 folder memory card ("<name>.ps2/" folder), where each game's
 save folder is one item that is always copied whole, so a save never ends up half from each device.
+The save folders of the PC ports (pcports.py) are such items too; of their other files only the listed ones count.
 A card that is a file on one side and a folder on the other is reported once and skipped.
 Never deletes anything; replaced files still go to the backup folders (rclone --backup-dir), and an
 empty file never replaces one with content: the copy with content is sent the other way instead, so an
@@ -29,6 +30,7 @@ from datetime import datetime
 from pathlib import Path
 
 import cloudsync as cs
+import pcports
 
 APP_DIR = Path.home() / ".emu_save_manager"
 STATE_DIR = APP_DIR / "sync_state"
@@ -42,18 +44,19 @@ def _skip(rel: str) -> bool:
     return any(fnmatch.fnmatchcase(part.lower(), p) for part in rel.split("/") for p in SKIP)
 
 
-def local_listing(root) -> dict:
-    """{relative path: (size, mtime)} for every file under root."""
+def local_listing(root, include=None) -> dict:
+    """{relative path: (size, mtime)} for every file under root (or only the `include` ones)."""
     root = Path(root)
     out = {}
     if not root.is_dir():
         return out
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if not _skip(d)]
+        at = Path(dirpath).relative_to(root)
+        dirnames[:] = [d for d in dirnames if not _skip(d) and pcports.may_hold((at / d).as_posix(), include)]
         for f in filenames:
             p = Path(dirpath) / f
             rel = p.relative_to(root).as_posix()
-            if _skip(rel):
+            if _skip(rel) or not pcports.included(rel, include):
                 continue
             try:
                 st = p.stat()
@@ -109,7 +112,20 @@ def folder_cards(*listings) -> set:
     return out
 
 
+def save_folders(*listings) -> set:
+    """The save folders of a PC port ('E/UDATA/4d530017/59E5F0453F4D') on either side."""
+    return {f for lst in listings for f in map(pcports.save_folder, lst) if f}
+
+
+def is_whole(item: str, cards: set) -> bool:
+    """A folder that is one save: always copied as a unit."""
+    return "/" in item and (item in cards or item.split("/", 1)[0] in cards)
+
+
 def item_of(rel: str, cards: set) -> str:
+    unit = pcports.save_folder(rel)
+    if unit and unit in cards:
+        return unit
     parts = rel.split("/")
     if parts[0] in cards and len(parts) >= 3:
         return f"{parts[0]}/{parts[1]}"            # one game's save folder
@@ -180,7 +196,7 @@ def _snap(files: dict) -> dict:
 
 
 # ---- the plan ------------------------------------------------------------------------------
-def plan(local: dict, remote: dict, st: dict, mode: str = "both") -> dict:
+def plan(local: dict, remote: dict, st: dict, mode: str = "both", port: bool = False) -> dict:
     """What to copy.  Returns {'down': [rel], 'up': [rel], 'conflicts': {item: info},
     'protected': [rel], 'mismatch': [name], 'agreed': {item: (L, R)}, 'moved': {item: dir}}."""
     mism = type_mismatches(local, remote)
@@ -188,7 +204,7 @@ def plan(local: dict, remote: dict, st: dict, mode: str = "both") -> dict:
         return any(rel == m or rel.startswith(m + "/") for m in mism)
     local = {r: v for r, v in local.items() if not blocked(r)}
     remote = {r: v for r, v in remote.items() if not blocked(r)}
-    cards = folder_cards(local, remote)
+    cards = save_folders(local, remote) if port else folder_cards(local, remote)
     L, R = group(local, cards), group(remote, cards)
     out = {"down": [], "up": [], "conflicts": {}, "protected": [], "mismatch": sorted(mism),
            "agreed": {}, "moved": {}, "extra_local": [], "extra_remote": []}
@@ -199,7 +215,7 @@ def plan(local: dict, remote: dict, st: dict, mode: str = "both") -> dict:
             out["agreed"][it] = (lf, rf)
             continue
         prev = items.get(it)
-        whole = "/" in it and it.split("/", 1)[0] in cards     # a folder-card save: copied as a unit
+        whole = is_whole(it, cards)
         force = st.get("resolve", {}).get(it)
         if force in ("local", "cloud"):
             winner = "up" if force == "local" else "down"
@@ -325,7 +341,10 @@ def sync_job(runner, job: dict, rpath: str, mode: str, dry: bool, local_backup, 
     if remote is None:
         log("Couldn't list the cloud folder - skipped this time.")
         return res
-    local = local_listing(local_dir)
+    include = job.get("include")
+    local = local_listing(local_dir, include)
+    if include:
+        remote = {r: v for r, v in remote.items() if pcports.included(r, include)}
     skip = {d.lower() for d in job.get("exclude") or ()}
     if skip:                                       # sub-folders that aren't saves (e.g. Xenia DLC)
         def keep(rel):
@@ -336,7 +355,7 @@ def sync_job(runner, job: dict, rpath: str, mode: str, dry: bool, local_backup, 
         res.update(ok=True, nothing_in_cloud=True)
         return res
     st = load_state(local_dir, rpath)
-    p = plan(local, remote, st, mode)
+    p = plan(local, remote, st, mode, port=bool(include))
     for name in p["mismatch"]:
         here = "a folder" if any(r.startswith(name + "/") for r in local) else "a file"
         there = "a file" if here == "a folder" else "a folder"
@@ -371,7 +390,7 @@ def sync_job(runner, job: dict, rpath: str, mode: str, dry: bool, local_backup, 
 
 def _record(local_dir, rpath, st, p, local, remote, ok, mode, job):
     """Remember the agreed state of every item that is now the same on both sides."""
-    cards = folder_cards(local, remote)
+    cards = save_folders(local, remote) if job.get("include") else folder_cards(local, remote)
     L, R = group(local, cards), group(remote, cards)
     items = st.setdefault("items", {})
     for it, (lf, rf) in p["agreed"].items():
@@ -390,7 +409,7 @@ def _record(local_dir, rpath, st, p, local, remote, ok, mode, job):
                 for rel in prot & set(src):              # repaired: the real copy is now on both sides
                     if rel in dst:
                         src[rel] = dst[rel]
-            whole = "/" in it and it.split("/", 1)[0] in cards
+            whole = is_whole(it, cards)
             after = ({rel: v for rel, v in dst.items() if rel in prot} if whole   # becomes the winner's
                      else dict(dst))
             for rel, v in src.items():

@@ -29,6 +29,7 @@ from datetime import datetime
 from pathlib import Path
 
 import cloudsync as cs
+import pcports
 import savehistory
 import syncplan
 
@@ -73,8 +74,8 @@ def _no_window():
 
 
 def running_emulators():
-    """Names of emulator processes that are running right now."""
-    return running_processes(EMULATOR_PREFIXES, WINDOWS_EXTRA)
+    """Names of emulator processes and PC ports that are running right now."""
+    return running_processes(EMULATOR_PREFIXES, WINDOWS_EXTRA) + pcports.running()
 
 
 def running_processes(prefixes, windows_extra=()):
@@ -380,7 +381,8 @@ def build_jobs(cfg: dict, profiles: dict, resolve):
             if enabled and local and Path(local).is_dir():
                 jobs.append({"emu": emu, "label": label, "local": Path(local),
                              "sub": cs.effective_subpath(emu, label, saved.get("sub")),
-                             "exclude": list(loc.get("exclude_dirs", ()))})
+                             "exclude": list(loc.get("exclude_dirs", ())),
+                             "include": loc.get("include")})
     return jobs
 
 

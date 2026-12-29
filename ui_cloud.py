@@ -617,6 +617,7 @@ class CloudSyncDialog(tk.Toplevel):
                 self.pairs[key] = {
                     "emu": emu, "label": label, "local": local,
                     "sub": cs.effective_subpath(emu, label, saved.get("sub")),
+                    "exclude": list(loc.get("exclude_dirs", ())), "include": loc.get("include"),
                     "enabled": saved.get("enabled", (emu, label) not in cs.DISABLED_BY_DEFAULT),
                 }
                 self.tree.insert("", "end", iid=key)

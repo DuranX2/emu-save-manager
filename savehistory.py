@@ -28,6 +28,8 @@ import shutil
 import time
 from pathlib import Path
 
+import pcports
+
 DEFAULTS = {"enabled": True, "keep": 10, "max_mb": 2048, "max_file_mb": 256}
 INDEX_VERSION = 1
 
@@ -134,8 +136,10 @@ class SaveHistory:
                 pass
             raise
 
-    def snapshot(self, key: str, folder, reason: str, when=None, log=None, exclude_dirs=()) -> int:
+    def snapshot(self, key: str, folder, reason: str, when=None, log=None, exclude_dirs=(),
+                 include=None) -> int:
         """Store every file in `folder` that changed since the last snapshot.
+        include: only these files (pcports.included); remembered, so later calls may leave it out.
         Returns the number of new versions.  Does not save the index (call save())."""
         folder = Path(folder)
         if not self.settings.get("enabled", True) or not folder.is_dir():
@@ -144,13 +148,18 @@ class SaveHistory:
         limit = float(self.settings.get("max_file_mb", 256)) * 1024 * 1024
         loc = self._loc(key, create=True)
         loc["folder"] = str(folder)
+        if include:
+            loc["include"] = list(include)
+        include = loc.get("include")
         skip_dirs = {d.lower() for d in exclude_dirs}
         files = loc["files"]
         added = 0
         for dirpath, dirnames, filenames in os.walk(folder):
-            dirnames[:] = [d for d in dirnames if not _skip(d) and d.lower() not in skip_dirs]
+            at = Path(dirpath).relative_to(folder)
+            dirnames[:] = [d for d in dirnames if not _skip(d) and d.lower() not in skip_dirs
+                           and pcports.may_hold((at / d).as_posix(), include)]
             for name in filenames:
-                if _skip(name):
+                if _skip(name) or not pcports.included((at / name).as_posix(), include):
                     continue
                 p = Path(dirpath) / name
                 try:
@@ -385,7 +394,7 @@ def snapshot_jobs(jobs, backup_dir, settings, reason, log=None, when=None) -> in
         added = 0
         for j in jobs:
             added += h.snapshot(location_key(j["emu"], j["label"]), j["local"], reason, when, log,
-                                exclude_dirs=j.get("exclude") or ())
+                                exclude_dirs=j.get("exclude") or (), include=j.get("include"))
         if added:
             h.prune()
         h.save()

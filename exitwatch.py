@@ -42,7 +42,7 @@ def snapshot() -> dict:
     names = autosync.running_processes(autosync.EMULATOR_PREFIXES + FRONTEND_PREFIXES,
                                        autosync.WINDOWS_EXTRA)
     fe = {n for n in names if n.startswith(FRONTEND_PREFIXES)}
-    return {"emulators": set(names) - fe, "frontends": fe}
+    return {"emulators": (set(names) - fe) | set(autosync.pcports.running()), "frontends": fe}
 
 
 def pretty(name: str) -> str:

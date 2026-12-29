@@ -24,6 +24,8 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+import pcports
+
 MAX_READ = 4 * 1024 * 1024            # never read more than this from one save file
 
 
@@ -539,6 +541,18 @@ def identify(emu: str, located: list) -> tuple[list[SaveGroup], list]:
             name, low, ext = p.name, p.name.lower(), p.suffix.lower()
             full = base / rel
             handled = True
+
+            # --- PC ports: a row per save; what belongs to the game as a whole on its own row -
+            if emu == pcports.NAME:
+                unit = pcports.save_folder(rel)
+                g = groups.get(f"port:{label}:{unit}")
+                if g is None:
+                    sfo = parse_sfo(base / unit / "PARAM.SFO") if unit else {}
+                    detail = (pcports.save_name(base / unit) or sfo.get("SUB_TITLE") or sfo.get("SAVEDATA_TITLE")
+                              or unit.rsplit("/", 1)[-1]) if unit else "Settings and general data"
+                    g = grp(f"port:{label}:{unit}", system="PC port", title=label, detail=_one_line(detail))
+                g.files.append((label, rel, "Save data"))
+                continue
 
             # --- GameCube ---------------------------------------------------
             if ext in _GC_EXT:

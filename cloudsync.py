@@ -42,6 +42,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+import pcports
+
 IS_WIN = os.name == "nt"
 EXE = "rclone.exe" if IS_WIN else "rclone"
 DEFAULT_BASE = "EmuDeck/saves"
@@ -124,6 +126,8 @@ def default_subpath(emulator: str, label: str) -> str:
     sub = EMUDECK_SUBPATHS.get((emulator, label))
     if sub:
         return sub
+    if emulator == pcports.NAME:                        # a folder per game
+        return pcports.subpath(label)
     safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in emulator.lower())
     return f"{safe}/saves"
 

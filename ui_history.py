@@ -32,7 +32,7 @@ def _sha(path: Path):
 
 
 class SaveHistoryDialog(tk.Toplevel):
-    def __init__(self, app, emu=None):
+    def __init__(self, app, emu=None, label=None):
         super().__init__(app)
         self.app = app
         self.title(f"{TITLE} - earlier versions of your saves")
@@ -45,7 +45,7 @@ class SaveHistoryDialog(tk.Toplevel):
         self.version_rows = {}            # iid -> version
         self.point_rows = []              # [time]
         self._build()
-        self._load_locations(emu)
+        self._load_locations(emu, label)
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     # ---- UI -------------------------------------------------------------------
@@ -135,14 +135,16 @@ class SaveHistoryDialog(tk.Toplevel):
     def _history(self):
         return sh.SaveHistory(sh.history_dir(self.app.backup_dir), self.hcfg)
 
-    def _load_locations(self, emu=None):
+    def _load_locations(self, emu=None, label=None):
         h = self._history()
         self.locs = {}
+        self.only = {}                    # key -> (exclude_dirs, include) of folders that hold more than saves
         for name, prof in self.app.profiles.items():
             resolved = self.app.resolve(name)
             for loc in prof["locations"]:
                 key = sh.location_key(name, loc["label"])
                 folder = resolved.get(loc["label"])
+                self.only[key] = (loc.get("exclude_dirs", ()), loc.get("include"))
                 if (folder and Path(folder).is_dir()) or key in h.index["locations"]:
                     self.locs[f"{name} / {loc['label']}"] = (key, folder)
         for key in h.keys():                     # e.g. a custom emulator removed since
@@ -150,7 +152,8 @@ class SaveHistoryDialog(tk.Toplevel):
                 self.locs[key.replace("::", " / ")] = (key, None)
         names = list(self.locs)
         self.combo["values"] = names
-        pick = next((n for n in names if emu and n.startswith(f"{emu} / ")), None)
+        pick = next((n for n in names if emu and n == f"{emu} / {label}"), None)
+        pick = pick or next((n for n in names if emu and n.startswith(f"{emu} / ")), None)
         pick = pick or next((n for n in names if self.locs[n][0] in h.index["locations"]), None)
         if names:
             self.v_loc.set(pick or names[0])
@@ -325,7 +328,8 @@ class SaveHistoryDialog(tk.Toplevel):
         if not h.settings["enabled"]:
             messagebox.showinfo(TITLE, "History is switched off (see Settings below).", parent=self)
             return
-        n = h.snapshot(key, folder, "manual")
+        exclude, include = self.only.get(key, ((), None))
+        n = h.snapshot(key, folder, "manual", exclude_dirs=exclude, include=include)
         h.prune()
         h.save()
         self.refresh(h)
