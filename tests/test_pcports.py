@@ -121,6 +121,9 @@ sync(); assert (C / SAVE / "MASave.sav").read_bytes() == b"here, level 10" and n
 print("6. a save moves as a whole, and two changed copies are a conflict: ok")
 
 N = T / "drive2/Mech/hdd"; shutil.copytree(A, N); write(N)
+# played later on the new drive: the first sync after a move goes by date (the sync record belongs to the
+# old folder), and saves within syncplan.TOLERANCE of each other count as the same time - so wait past it
+time.sleep(syncplan.TOLERANCE + 0.2)
 put(N / SAVE / "MASave.sav", b"on drive 2: level 11"); before = (A / SAVE / "MASave.sav").read_bytes()
 assert sync()[0]["local"] == N and (C / SAVE / "MASave.sav").read_bytes() == b"on drive 2: level 11"
 assert (A / SAVE / "MASave.sav").read_bytes() == before
