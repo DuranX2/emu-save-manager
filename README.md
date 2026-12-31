@@ -394,6 +394,12 @@ its `--rom-library` launch option or its name).
   system with a progress bar ("Reading the library: 9 of 26 systems…"); you can browse and check out
   meanwhile, and a system on screen shows its games as soon as it's read. A system that can't be read
   keeps what was known about it.
+- **Connection check:** a moment after it opens, the Library checks it can reach the library (it lists
+  only the top-level folders) and says so in a short message: *Library connected*, or *Library not
+  connected* with the reason (the computer isn't answering, the share refused the login, the folder
+  wasn't found). It tries once more after a few seconds first (Game Mode can start it before Wi-Fi
+  is up). While it can't reach it, a note stays in the bottom row; the saved list can still be browsed,
+  and a working Refresh clears the note.
 - **The library** is a folder laid out like EmuDeck's ROM folder: one folder per system (`ps2`, `gc`,
   `xbox`...), games inside. Copy your existing `Emulation/roms` folder there as it is.
 - **Where it can be:** on Windows, a network path such as `\\NUC\Games\roms` (signs in with Windows'

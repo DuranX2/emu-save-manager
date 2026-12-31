@@ -835,6 +835,74 @@ class LibraryApp(tk.Tk):
             self.set_status(f"Showing the library as of {self._as_of()}; checking what's on this machine…")
         self.q = Q.TransferQueue(self.lib, log=lambda m: self.events.put(("log", m)))
         self.refresh(full=not (cached and self._index_is_fresh()))
+        self.after(600, self.check_connection)
+
+    CONNECT_RETRY = 6            # seconds before a second try (Game Mode can start us before Wi-Fi is up)
+
+    def check_connection(self, retry=True):
+        """Can the library be reached? A short message either way; while it can't, a note stays in
+        the bottom row (browsing the saved list still works)."""
+        lib = self.lib
+        if not lib:
+            return
+
+        def work():
+            ok, why = L.check_connection(lib.runner, lib.location)
+            if not ok and retry:
+                time.sleep(self.CONNECT_RETRY)
+                ok, why = L.check_connection(lib.runner, lib.location)
+            logging.getLogger("esm").info("Library connection: %s", "OK" if ok else f"not connected: {why}")
+            self.events.put(("conn", lib, ok, why))
+        threading.Thread(target=work, name="library-check", daemon=True).start()
+
+    def _on_conn(self, lib, ok, why):
+        if lib is not self.lib:
+            return
+        self.connected = ok
+        if ok:
+            self.toast("Library connected", good=True)
+            self._conn_note("")
+        else:
+            self.toast(f"Library not connected: {why}", good=False, seconds=7)
+            self._conn_note(f"Not connected to the library ({why}). Showing the saved list; Refresh tries again.")
+
+    def _conn_note(self, text):
+        lbl = getattr(self, "conn_label", None)
+        if not text:
+            if lbl is not None and lbl.winfo_manager():
+                lbl.pack_forget()
+            return
+        if lbl is None:
+            self.conn_label = lbl = ttk.Label(self.bottom, foreground=apptheme.AMBER, wraplength=520)
+        lbl.config(text=text)
+        if not lbl.winfo_manager():
+            lbl.pack(side="left", padx=(8, 0), after=self.space_label)
+
+    def toast(self, text, good=True, seconds=3.5):
+        """A short message over the bottom of the window that goes away by itself (inside the window:
+        gamescope shows one window per app, so a separate one would take over the screen)."""
+        old = getattr(self, "_toast", None)
+        if old is not None:
+            try:
+                old.destroy()
+            except tk.TclError:
+                pass
+        box = tk.Frame(self, background=apptheme.ACCENT if good else apptheme.AMBER, padx=2, pady=2)
+        tk.Label(box, text=("✔  " if good else "⚠  ") + text, background=apptheme.RAISED,
+                 foreground=apptheme.TEXT, padx=14, pady=8, wraplength=560, justify="left",
+                 font=C.font(11, True)).pack()
+        box.place(relx=0.5, rely=1.0, y=-56, anchor="s")
+        box.lift()
+        self._toast = box
+
+        def hide(b=box):
+            if getattr(self, "_toast", None) is b:
+                self._toast = None
+            try:
+                b.destroy()
+            except tk.TclError:
+                pass
+        self.after(int(seconds * 1000), hide)
 
     STARTUP_REFRESH = {"day": "when the saved list is more than a day old",
                        "always": "every time it opens",
@@ -949,10 +1017,16 @@ class LibraryApp(tk.Tk):
             return
         if err:
             self.set_status("Couldn't read the library.")
+            if full:
+                self.connected = False
+                self._conn_note(f"Not connected to the library ({L.connection_reason(err)}). "
+                                "Showing the saved list; Refresh tries again.")
             messagebox.showerror(APP_NAME, f"Couldn't read the library at\n{lib.location}\n\n{err}\n\n"
                                  "Check that the drive or share is reachable, and the location in Settings.",
                                  parent=self)
             return
+        if full and not err and not getattr(self, "connected", True):
+            self._on_conn(lib, True, "")
         n = len(lib.items)
         if not full:
             self.set_status(f"Library as of {self._as_of()} ({n} games) · Refresh reads it again")
@@ -1542,6 +1616,8 @@ class LibraryApp(tk.Tk):
                     self._on_system_read(*ev[1:])
                 elif ev[0] == "here":
                     self._on_here(*ev[1:])
+                elif ev[0] == "conn":
+                    self._on_conn(*ev[1:])
                 elif ev[0] == "call":
                     ev[1]()
                 elif ev[0] == "log":

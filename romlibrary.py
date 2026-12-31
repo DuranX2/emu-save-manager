@@ -627,6 +627,46 @@ def _last_lines(text: str, n=3) -> str:
     return msg
 
 
+CHECK_TIMEOUT = 20             # seconds for the start-up connection check
+
+_REASONS = (                   # (words in rclone's error, what they mean) - first match wins
+    (("timed out", "timeout", "i/o timeout", "no route to host", "host is down", "connection refused",
+      "network is unreachable", "no such host", "connectex", "failed to dial", "connection reset"),
+     "the library's computer isn't answering (is it on, and is this machine on the network?)"),
+    (("logon failure", "status_logon_failure", "access denied", "access is denied", "permission denied",
+      "authentication", "status_access_denied", "wrong password"),
+     "the share refused the login (check the user name and password in Settings)"),
+    ((TOO_MANY,), "the share refused another connection (its user limit is reached)"),
+    (("bad_network_name", "directory not found", "not found", "cannot find", "no such file",
+      "object_name_not_found"),
+     "the library folder wasn't found on the share (check Settings)"),
+)
+
+
+def connection_reason(text: str) -> str:
+    low = (text or "").lower()
+    for words, reason in _REASONS:
+        if any(w in low for w in words):
+            return reason
+    return _last_lines(text) or "rclone couldn't reach it"
+
+
+def check_connection(runner, location: str, timeout=CHECK_TIMEOUT):
+    """(ok, reason): can the library be reached and read? Lists only its top-level folders
+    (a second or two), so it's cheap enough for every start-up."""
+    if not location:
+        return False, "no library is set (Settings)"
+    if not is_remote(location) and not location.startswith("\\\\"):
+        try:
+            return (True, "") if Path(location).is_dir() else (False, "the library folder isn't there")
+        except OSError as ex:
+            return False, str(ex)
+    rc, out = runner.capture(["lsjson", "--dirs-only", "--no-mimetype", location], timeout=timeout, merge=True)
+    if rc == 0:
+        return True, ""
+    return False, connection_reason(out)
+
+
 def explain_too_many() -> str:
     return ("The computer sharing the library refused another connection (\"maximum number of "
             "connections\").\n\nOn that computer, check the share's user limit: right-click the shared "
